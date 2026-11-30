@@ -93,8 +93,8 @@ class TicketDetailViewModel(
                 SupplierInfoUiState.Content(repo.deviceDetails(catalogId))
             } catch (_: DeviceNotFoundException) {
                 SupplierInfoUiState.NotFound
-            } catch (e: DeviceLoadException) {
-                SupplierInfoUiState.Error(canRetry = e.canRetry)
+            } catch (_: DeviceLoadException) {
+                SupplierInfoUiState.Error(canRetry = true)
             }
         }
     }
