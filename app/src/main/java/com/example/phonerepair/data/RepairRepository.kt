@@ -44,7 +44,10 @@ class RepairRepository(
     fun renameDevice(id: String, deviceName: String) {
         val name = deviceName.trim()
         if (name.isEmpty()) return
-        update(id) { ticket -> ticket.copy(deviceName = name) }
+        update(id) { ticket ->
+            if (!ticket.canRenameDevice) ticket
+            else ticket.copy(deviceName = name, catalogId = null)
+        }
     }
 
     fun removeTicket(id: String) {
@@ -76,7 +79,10 @@ class RepairRepository(
 
     fun markPartsArrived(id: String) = update(id) { ticket ->
         if (!ticket.canMarkPartsArrived) ticket
-        else ticket.copy(partsInStock = true)
+        else ticket.copy(
+            partsInStock = true,
+            status = TicketStatus.DIAGNOSING
+        )
     }
 
     fun approveByClient(id: String) = update(id) { ticket ->
@@ -145,7 +151,7 @@ class RepairRepository(
         throw DeviceLoadException(canRetry = e.code() >= 500, e)
     } catch (e: SerializationException) {
         Log.e("RepairRepository", "Catalog response did not match DTO", e)
-        throw DeviceLoadException(canRetry = false, e)
+        throw DeviceLoadException(canRetry = true, e)
     }
 
     suspend fun deviceDetails(catalogId: String): DeviceDetails = try {
@@ -159,7 +165,7 @@ class RepairRepository(
         throw DeviceLoadException(canRetry = e.code() >= 500, e)
     } catch (e: SerializationException) {
         Log.e("RepairRepository", "Device response did not match DTO: $catalogId", e)
-        throw DeviceLoadException(canRetry = false, e)
+        throw DeviceLoadException(canRetry = true, e)
     }
 
     private fun update(id: String, transform: (RepairTicket) -> RepairTicket) {
@@ -292,8 +298,8 @@ fun sampleTickets(): List<RepairTicket> = listOf(
     RepairTicket(
         id = "SC-2411",
         ticketNumber = "SC-2411",
-        deviceName = "Капризный смартфон",
-        catalogId = SERVER_ERROR_ID,
+        deviceName = "Apple iPad Mini 5th Gen",
+        catalogId = "11",
         status = TicketStatus.DIAGNOSING,
         severity = 2,
         diagnosticsDone = true,

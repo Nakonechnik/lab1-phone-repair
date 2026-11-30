@@ -48,13 +48,13 @@ class TicketListViewModel(
     fun onDelete(id: String) = repo.removeTicket(id)
 
     private fun loadCatalog() {
-        if (loadJob?.isActive == true) return
+        loadJob?.cancel()
         loadJob = viewModelScope.launch {
             catalog = CatalogUiState.Loading
             catalog = try {
                 CatalogUiState.Ready(repo.loadCatalog())
             } catch (e: DeviceLoadException) {
-                CatalogUiState.Error(canRetry = e.canRetry)
+                CatalogUiState.Error(canRetry = true)
             }
         }
     }

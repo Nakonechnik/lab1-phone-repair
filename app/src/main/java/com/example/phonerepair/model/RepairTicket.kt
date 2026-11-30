@@ -51,6 +51,9 @@ data class RepairTicket(
     val canChangeSeverity: Boolean
         get() = status == TicketStatus.NEW
 
+    val canRenameDevice: Boolean
+        get() = status == TicketStatus.NEW
+
     val canStartRepair: Boolean
         get() = status in listOf(
             TicketStatus.DIAGNOSING,

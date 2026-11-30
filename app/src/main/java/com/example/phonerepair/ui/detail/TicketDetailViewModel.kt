@@ -69,12 +69,18 @@ class TicketDetailViewModel(
 
     fun reject() = repo.reject(ticketId)
 
-    fun reset() = repo.reset(ticketId)
+    fun reset() {
+        repo.reset(ticketId)
+        loadSupplierInfo()
+    }
 
-    fun renameDevice(deviceName: String) = repo.renameDevice(ticketId, deviceName)
+    fun renameDevice(deviceName: String) {
+        repo.renameDevice(ticketId, deviceName)
+        loadSupplierInfo()
+    }
 
     private fun loadSupplierInfo() {
-        if (loadJob?.isActive == true) return
+        loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val ticket = repo.ticket(ticketId) ?: return@launch
             val catalogId = ticket.catalogId

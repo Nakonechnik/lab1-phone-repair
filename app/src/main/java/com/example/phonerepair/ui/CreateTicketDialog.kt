@@ -43,6 +43,15 @@ fun CreateTicketDialog(
         title = { Text("Новая заявка") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Можно сразу ввести название вручную, не дожидаясь каталога.",
+                    color = TextSecondary
+                )
+                ManualNameField(
+                    value = manualName,
+                    onValueChange = { manualName = it }
+                )
+                HorizontalDivider()
                 when (catalog) {
                     CatalogUiState.Loading -> {
                         Row(
@@ -54,26 +63,14 @@ fun CreateTicketDialog(
                         }
                     }
                     is CatalogUiState.Error -> {
-                        Text(
-                            text = if (catalog.canRetry) {
-                                "Каталог недоступен. Можно ввести название вручную или повторить загрузку."
-                            } else {
-                                "Не удалось прочитать каталог. Введите название вручную."
-                            }
-                        )
-                        if (catalog.canRetry) {
-                            TextButton(onClick = onRetryCatalog) {
-                                Text("Повторить загрузку каталога")
-                            }
+                        Text("Каталог недоступен. Можно повторить загрузку или создать заявку вручную.")
+                        TextButton(onClick = onRetryCatalog) {
+                            Text("Повторить загрузку каталога")
                         }
-                        ManualNameField(
-                            value = manualName,
-                            onValueChange = { manualName = it }
-                        )
                     }
                     is CatalogUiState.Ready -> {
                         Text(
-                            text = "Выберите устройство из каталога или введите своё название",
+                            text = "Или выберите устройство из каталога",
                             color = TextSecondary
                         )
                         CatalogDeviceList(
@@ -82,11 +79,6 @@ fun CreateTicketDialog(
                                 onConfirm(device.name, device.id)
                             }
                         )
-                        HorizontalDivider()
-                        ManualNameField(
-                            value = manualName,
-                            onValueChange = { manualName = it }
-                        )
                     }
                 }
             }
@@ -94,7 +86,7 @@ fun CreateTicketDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(manualName.trim(), null) },
-                enabled = canCreateManual && catalog !is CatalogUiState.Loading
+                enabled = canCreateManual
             ) {
                 Text("Создать вручную")
             }

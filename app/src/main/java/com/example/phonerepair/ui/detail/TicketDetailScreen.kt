@@ -122,6 +122,7 @@ fun TicketDetailScreen(
         Spacer(modifier = Modifier.height(12.dp))
         TicketInfoCard(
             ticket = ticket,
+            canRename = ticket.canRenameDevice,
             onNameClick = { showRenameDialog = true }
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -365,10 +366,8 @@ private fun SupplierInfoCard(
                             "Не удалось прочитать ответ сервера."
                         }
                     )
-                    if (state.canRetry) {
-                        Button(onClick = onRetry) {
-                            Text("Повторить")
-                        }
+                    Button(onClick = onRetry) {
+                        Text("Повторить")
                     }
                 }
             }
@@ -379,6 +378,7 @@ private fun SupplierInfoCard(
 @Composable
 private fun TicketInfoCard(
     ticket: RepairTicket,
+    canRename: Boolean,
     onNameClick: () -> Unit
 ) {
     Card(
@@ -396,14 +396,20 @@ private fun TicketInfoCard(
                 text = ticket.deviceName,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable(onClick = onNameClick)
+                modifier = if (canRename) {
+                    Modifier.clickable(onClick = onNameClick)
+                } else {
+                    Modifier
+                }
             )
-            Text(
-                text = "Нажмите на название, чтобы изменить",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            if (canRename) {
+                Text(
+                    text = "Нажмите на название, чтобы изменить",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
         }
     }
 }
