@@ -10,6 +10,7 @@ import com.example.phonerepair.model.DeviceDetails
 import com.example.phonerepair.model.DeviceLoadException
 import com.example.phonerepair.model.DeviceNotFoundException
 import com.example.phonerepair.model.RepairTicket
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -91,9 +92,13 @@ class TicketDetailViewModel(
             supplierInfo = SupplierInfoUiState.Loading
             supplierInfo = try {
                 SupplierInfoUiState.Content(repo.deviceDetails(catalogId))
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: DeviceNotFoundException) {
                 SupplierInfoUiState.NotFound
             } catch (_: DeviceLoadException) {
+                SupplierInfoUiState.Error(canRetry = true)
+            } catch (_: Exception) {
                 SupplierInfoUiState.Error(canRetry = true)
             }
         }

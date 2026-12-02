@@ -55,10 +55,7 @@ data class RepairTicket(
         get() = status == TicketStatus.NEW
 
     val canStartRepair: Boolean
-        get() = status in listOf(
-            TicketStatus.DIAGNOSING,
-            TicketStatus.WAITING_PARTS
-        ) &&
+        get() = status == TicketStatus.DIAGNOSING &&
             diagnosticsDone &&
             partsInStock &&
             clientApproved &&

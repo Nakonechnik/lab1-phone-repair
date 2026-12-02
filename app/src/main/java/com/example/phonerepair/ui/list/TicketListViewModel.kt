@@ -9,6 +9,7 @@ import com.example.phonerepair.data.RepairRepository
 import com.example.phonerepair.model.CatalogDevice
 import com.example.phonerepair.model.DeviceLoadException
 import com.example.phonerepair.model.RepairTicket
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -53,7 +54,11 @@ class TicketListViewModel(
             catalog = CatalogUiState.Loading
             catalog = try {
                 CatalogUiState.Ready(repo.loadCatalog())
-            } catch (e: DeviceLoadException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: DeviceLoadException) {
+                CatalogUiState.Error(canRetry = true)
+            } catch (_: Exception) {
                 CatalogUiState.Error(canRetry = true)
             }
         }

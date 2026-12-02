@@ -249,12 +249,12 @@ private fun StatusBanner(ticket: RepairTicket) {
         ticket.status == TicketStatus.WAITING_PARTS -> Triple(
             WarningAmber,
             Color.White,
-            "Внимание: ремонт нельзя начать, пока нет запчастей, согласия клиента и оплаты (или гарантии)."
+            waitingPartsMessage(ticket)
         )
         ticket.status == TicketStatus.DIAGNOSING && ticket.diagnosticsDone -> Triple(
             PrimaryBlueBanner,
             Color.White,
-            "Запчасти уже на складе. Нужны согласие клиента и оплата (или гарантия)."
+            readyAfterDiagnosticsMessage(ticket)
         )
         ticket.status == TicketStatus.READY -> Triple(
             ReadyGreen,
@@ -302,6 +302,27 @@ private fun StatusBanner(ticket: RepairTicket) {
                 style = MaterialTheme.typography.bodyMedium
             )
         }
+    }
+}
+
+private fun waitingPartsMessage(ticket: RepairTicket): String {
+    val missing = buildList {
+        if (!ticket.partsInStock) add("запчасти")
+        if (!ticket.clientApproved) add("согласие клиента")
+        if (!ticket.isPaid && !ticket.isWarranty) add("оплата или гарантия")
+    }
+    return "Ремонт нельзя начать, пока нет: ${missing.joinToString(", ")}."
+}
+
+private fun readyAfterDiagnosticsMessage(ticket: RepairTicket): String {
+    val missing = buildList {
+        if (!ticket.clientApproved) add("согласие клиента")
+        if (!ticket.isPaid && !ticket.isWarranty) add("оплата или гарантия")
+    }
+    return if (missing.isEmpty()) {
+        "Запчасти на складе, условия выполнены. Можно начинать ремонт."
+    } else {
+        "Запчасти уже на складе. Не хватает: ${missing.joinToString(" и ")}."
     }
 }
 
