@@ -10,12 +10,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import com.example.phonerepair.navigation.AppNavigation
 import com.example.phonerepair.ui.theme.PhoneRepairTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repo = (application as PhoneRepairApp).repository
         setContent {
             PhoneRepairTheme {
                 Surface(
@@ -23,7 +24,7 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .safeDrawingPadding()
                 ) {
-                    AppNavigation(repo = repo)
+                    AppNavigation()
                 }
             }
         }

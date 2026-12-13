@@ -1,322 +1,333 @@
 package com.example.phonerepair.data
 
-import android.util.Log
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.room3.withWriteTransaction
+import com.example.phonerepair.data.db.CatalogDeviceEntity
+import com.example.phonerepair.data.db.HandoverEntity
+import com.example.phonerepair.data.db.RepairDao
+import com.example.phonerepair.data.db.RepairDatabase
+import com.example.phonerepair.data.db.TicketEntity
+import com.example.phonerepair.data.db.starterHandovers
+import com.example.phonerepair.data.db.starterTickets
+import com.example.phonerepair.di.ApplicationScope
 import com.example.phonerepair.model.CatalogDevice
 import com.example.phonerepair.model.DeviceDetails
-import com.example.phonerepair.model.DeviceLoadException
-import com.example.phonerepair.model.DeviceNotFoundException
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.SerializationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import retrofit2.HttpException
-import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
 
-class RepairRepository(
-    private val api: DeviceApi
+enum class TicketSort {
+    NUMBER,
+    SEVERITY,
+    ESTIMATE
+}
+
+data class TicketQuery(
+    val status: TicketStatus? = null,
+    val warrantyOnly: Boolean = false,
+    val sort: TicketSort = TicketSort.NUMBER
+)
+
+data class HandoverAct(
+    val ticketId: String,
+    val issuedAt: Long
+)
+
+data class CachedDevice(
+    val id: String,
+    val name: String,
+    val specs: String,
+    val fetchedAt: Long
+)
+
+@Singleton
+class RepairRepository @Inject constructor(
+    private val api: DeviceApi,
+    private val db: RepairDatabase,
+    private val dao: RepairDao,
+    @param:ApplicationScope private val appScope: CoroutineScope
 ) {
-    var tickets by mutableStateOf(sampleTickets())
-        private set
-
-    private var nextNumber = 2413
-
-    fun ticket(id: String): RepairTicket? = tickets.find { it.id == id }
-
-    fun addTicket(deviceName: String, catalogId: String? = null) {
-        val name = deviceName.trim()
-        if (name.isEmpty()) return
-        val number = "SC-$nextNumber"
-        nextNumber += 1
-        tickets = tickets + RepairTicket(
-            id = number,
-            ticketNumber = number,
-            deviceName = name,
-            catalogId = catalogId
-        )
-    }
-
-    fun renameDevice(id: String, deviceName: String) {
-        val name = deviceName.trim()
-        if (name.isEmpty()) return
-        update(id) { ticket ->
-            if (!ticket.canRenameDevice) ticket
-            else ticket.copy(deviceName = name, catalogId = null)
+    init {
+        appScope.launch {
+            if (dao.ticketCount() == 0) {
+                val tickets = starterTickets()
+                db.withWriteTransaction {
+                    dao.insertTickets(tickets)
+                    dao.insertHandovers(starterHandovers(tickets))
+                }
+            }
         }
     }
 
-    fun removeTicket(id: String) {
-        tickets = tickets.filterNot { it.id == id }
-    }
+    fun observeTickets(query: TicketQuery): Flow<List<RepairTicket>> =
+        dao.observeTickets(
+            status = query.status?.name,
+            warrantyOnly = if (query.warrantyOnly) 1 else 0,
+            sortKey = when (query.sort) {
+                TicketSort.NUMBER -> "number"
+                TicketSort.SEVERITY -> "severity"
+                TicketSort.ESTIMATE -> "estimate"
+            }
+        ).map { tickets -> tickets.map { it.toDomain() } }
 
-    fun startDiagnostics(id: String) = update(id) { ticket ->
-        if (!ticket.canStartDiagnostics) ticket
-        else ticket.copy(status = TicketStatus.DIAGNOSING)
-    }
+    fun observeTicket(id: String): Flow<RepairTicket?> =
+        dao.observeTicket(id).map { it?.toDomain() }
 
-    fun finishDiagnostics(id: String) = update(id) { ticket ->
-        if (!ticket.canFinishDiagnostics) ticket
-        else {
-            val estimate = ticket.severity * 2500
-            val partsAvailable = ticket.severity <= 2
-            ticket.copy(
-                diagnosticsDone = true,
-                estimateRub = estimate,
-                partsInStock = partsAvailable,
-                status = if (partsAvailable) {
-                    TicketStatus.DIAGNOSING
-                } else {
-                    TicketStatus.WAITING_PARTS
-                }
+    fun observeHandover(ticketId: String): Flow<HandoverAct?> =
+        dao.observeHandover(ticketId).map { handover ->
+            handover?.let { HandoverAct(it.ticketId, it.issuedAt) }
+        }
+
+    fun observeCatalog(): Flow<List<CatalogDevice>> =
+        dao.observeCatalog().map { devices ->
+            devices.map { CatalogDevice(id = it.id, name = it.name) }
+        }
+
+    fun observeCatalogFetchedAt(): Flow<Long?> = dao.observeCatalogFetchedAt()
+
+    fun observeCachedDevice(ticketId: String): Flow<CachedDevice?> =
+        dao.observeDeviceForTicket(ticketId).map { device ->
+            device?.let {
+                CachedDevice(
+                    id = it.id,
+                    name = it.name,
+                    specs = it.specs,
+                    fetchedAt = it.fetchedAt
+                )
+            }
+        }
+
+    suspend fun addTicket(deviceName: String, catalogId: String?) {
+        val name = deviceName.trim()
+        if (name.isEmpty()) return
+        db.withWriteTransaction {
+            val serial = (dao.maxTicketSerial() ?: 2400) + 1
+            val number = "SC-$serial"
+            dao.upsertTicket(
+                TicketEntity(
+                    id = number,
+                    ticketNumber = number,
+                    deviceName = name,
+                    catalogId = catalogId,
+                    status = TicketStatus.NEW.name,
+                    severity = 2,
+                    diagnosticsDone = false,
+                    partsInStock = false,
+                    clientApproved = false,
+                    isPaid = false,
+                    isWarranty = false,
+                    estimateRub = 0,
+                    clientPhone = ""
+                )
             )
         }
     }
 
-    fun markPartsArrived(id: String) = update(id) { ticket ->
+    suspend fun removeTicket(id: String) {
+        dao.deleteTicket(id)
+    }
+
+    suspend fun renameDevice(id: String, deviceName: String) {
+        val name = deviceName.trim()
+        if (name.isEmpty()) return
+        db.withWriteTransaction {
+            val ticket = dao.ticket(id)?.toDomain() ?: return@withWriteTransaction
+            if (!ticket.canRenameDevice) return@withWriteTransaction
+            dao.upsertTicket(ticket.copy(deviceName = name, catalogId = null).toEntity())
+        }
+    }
+
+    suspend fun updatePhone(id: String, phone: String) {
+        db.withWriteTransaction {
+            val ticket = dao.ticket(id)?.toDomain() ?: return@withWriteTransaction
+            if (!ticket.canEditPhone) return@withWriteTransaction
+            dao.upsertTicket(ticket.copy(clientPhone = phone.trim()).toEntity())
+        }
+    }
+
+    suspend fun startDiagnostics(id: String) = update(id) { ticket ->
+        if (!ticket.canStartDiagnostics) ticket
+        else ticket.copy(status = TicketStatus.DIAGNOSING)
+    }
+
+    suspend fun finishDiagnostics(id: String) = update(id) { ticket ->
+        if (!ticket.canFinishDiagnostics) ticket
+        else {
+            val partsAvailable = ticket.severity <= 2
+            ticket.copy(
+                diagnosticsDone = true,
+                estimateRub = ticket.severity * 2500,
+                partsInStock = partsAvailable,
+                status = if (partsAvailable) TicketStatus.DIAGNOSING else TicketStatus.WAITING_PARTS
+            )
+        }
+    }
+
+    suspend fun markPartsArrived(id: String) = update(id) { ticket ->
         if (!ticket.canMarkPartsArrived) ticket
-        else ticket.copy(
-            partsInStock = true,
-            status = TicketStatus.DIAGNOSING
-        )
+        else ticket.copy(partsInStock = true, status = TicketStatus.DIAGNOSING)
     }
 
-    fun approveByClient(id: String) = update(id) { ticket ->
-        if (!ticket.canApprove) ticket
-        else ticket.copy(clientApproved = true)
+    suspend fun approveByClient(id: String) = update(id) { ticket ->
+        if (!ticket.canApprove) ticket else ticket.copy(clientApproved = true)
     }
 
-    fun pay(id: String) = update(id) { ticket ->
-        if (!ticket.canPay) ticket
-        else ticket.copy(isPaid = true)
+    suspend fun pay(id: String) = update(id) { ticket ->
+        if (!ticket.canPay) ticket else ticket.copy(isPaid = true)
     }
 
-    fun toggleWarranty(id: String) = update(id) { ticket ->
-        if (!ticket.canToggleWarranty) ticket
-        else ticket.copy(isWarranty = !ticket.isWarranty)
+    suspend fun toggleWarranty(id: String) = update(id) { ticket ->
+        if (!ticket.canToggleWarranty) ticket else ticket.copy(isWarranty = !ticket.isWarranty)
     }
 
-    fun increaseSeverity(id: String) = update(id) { ticket ->
+    suspend fun increaseSeverity(id: String) = update(id) { ticket ->
         if (!ticket.canChangeSeverity || ticket.severity >= 5) ticket
         else ticket.copy(severity = ticket.severity + 1)
     }
 
-    fun decreaseSeverity(id: String) = update(id) { ticket ->
+    suspend fun decreaseSeverity(id: String) = update(id) { ticket ->
         if (!ticket.canChangeSeverity || ticket.severity <= 1) ticket
         else ticket.copy(severity = ticket.severity - 1)
     }
 
-    fun startRepair(id: String) = update(id) { ticket ->
-        if (!ticket.canStartRepair) ticket
-        else ticket.copy(status = TicketStatus.REPAIRING)
+    suspend fun startRepair(id: String) = update(id) { ticket ->
+        if (!ticket.canStartRepair) ticket else ticket.copy(status = TicketStatus.REPAIRING)
     }
 
-    fun completeRepair(id: String) = update(id) { ticket ->
-        if (!ticket.canCompleteRepair) ticket
-        else ticket.copy(status = TicketStatus.READY)
+    suspend fun completeRepair(id: String) = update(id) { ticket ->
+        if (!ticket.canCompleteRepair) ticket else ticket.copy(status = TicketStatus.READY)
     }
 
-    fun issueToClient(id: String) = update(id) { ticket ->
-        if (!ticket.canIssue) ticket
-        else ticket.copy(status = TicketStatus.ISSUED)
-    }
-
-    fun reject(id: String) = update(id) { ticket ->
-        if (!ticket.canReject) ticket
-        else ticket.copy(status = TicketStatus.REJECTED)
-    }
-
-    fun reset(id: String) = update(id) { ticket ->
-        RepairTicket(
-            id = ticket.id,
-            ticketNumber = ticket.ticketNumber,
-            deviceName = ticket.deviceName,
-            catalogId = ticket.catalogId
-        )
-    }
-
-    suspend fun loadCatalog(): List<CatalogDevice> = try {
-        retryIO { api.devices() }.map { dto ->
-            CatalogDevice(id = dto.id, name = dto.name)
+    suspend fun issueToClient(id: String) {
+        db.withWriteTransaction {
+            val ticket = dao.ticket(id)?.toDomain() ?: return@withWriteTransaction
+            if (!ticket.canIssue) return@withWriteTransaction
+            dao.upsertTicket(ticket.copy(status = TicketStatus.ISSUED).toEntity())
+            dao.insertHandover(
+                HandoverEntity(
+                    ticketId = ticket.id,
+                    issuedAt = System.currentTimeMillis()
+                )
+            )
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: IOException) {
-        throw DeviceLoadException(canRetry = true, e)
-    } catch (e: HttpException) {
-        throw DeviceLoadException(canRetry = e.code() >= 500, e)
-    } catch (e: SerializationException) {
-        Log.e("RepairRepository", "Catalog response did not match DTO", e)
-        throw DeviceLoadException(canRetry = true, e)
     }
 
-    suspend fun deviceDetails(catalogId: String): DeviceDetails = try {
-        retryIO { api.device(catalogId) }.toDetails()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: IOException) {
-        throw DeviceLoadException(canRetry = true, e)
-    } catch (e: HttpException) {
-        if (e.code() == 404) throw DeviceNotFoundException()
-        throw DeviceLoadException(canRetry = e.code() >= 500, e)
-    } catch (e: SerializationException) {
-        Log.e("RepairRepository", "Device response did not match DTO: $catalogId", e)
-        throw DeviceLoadException(canRetry = true, e)
+    suspend fun reject(id: String) = update(id) { ticket ->
+        if (!ticket.canReject) ticket else ticket.copy(status = TicketStatus.REJECTED)
     }
 
-    private fun update(id: String, transform: (RepairTicket) -> RepairTicket) {
-        tickets = tickets.map { ticket ->
-            if (ticket.id == id) transform(ticket) else ticket
+    suspend fun reset(id: String) {
+        db.withWriteTransaction {
+            val ticket = dao.ticket(id)?.toDomain() ?: return@withWriteTransaction
+            dao.deleteHandover(ticket.id)
+            dao.upsertTicket(
+                RepairTicket(
+                    id = ticket.id,
+                    ticketNumber = ticket.ticketNumber,
+                    deviceName = ticket.deviceName,
+                    catalogId = ticket.catalogId,
+                    clientPhone = ticket.clientPhone
+                ).toEntity()
+            )
+        }
+    }
+
+    suspend fun refreshCatalog(): Boolean = try {
+        val remote = retryIO { api.devices() }
+        val fetchedAt = System.currentTimeMillis()
+        db.withWriteTransaction {
+            dao.deleteCatalog()
+            dao.insertCatalog(
+                remote.map { dto ->
+                    CatalogDeviceEntity(
+                        id = dto.id,
+                        name = dto.name,
+                        specs = dto.toSpecs(),
+                        fetchedAt = fetchedAt
+                    )
+                }
+            )
+        }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
+    suspend fun refreshDevice(ticketId: String): Boolean {
+        val catalogId = dao.ticket(ticketId)?.catalogId ?: return false
+        return try {
+            val dto = retryIO { api.device(catalogId) }
+            dao.upsertCatalogDevice(
+                CatalogDeviceEntity(
+                    id = dto.id,
+                    name = dto.name,
+                    specs = dto.toSpecs(),
+                    fetchedAt = System.currentTimeMillis()
+                )
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun update(id: String, transform: (RepairTicket) -> RepairTicket) {
+        db.withWriteTransaction {
+            val ticket = dao.ticket(id)?.toDomain() ?: return@withWriteTransaction
+            dao.upsertTicket(transform(ticket).toEntity())
         }
     }
 }
 
-private fun CatalogDeviceDto.toDetails(): DeviceDetails {
-    val specs = when (val payload = data) {
-        is JsonObject -> payload.entries.joinToString(separator = "\n") { (key, value) ->
-            val text = (value as? JsonPrimitive)?.contentOrNull ?: value.toString()
-            "$key: $text"
-        }
-        null -> "Характеристики не указаны"
-        else -> payload.toString()
-    }
-    return DeviceDetails(title = name, specs = specs)
-}
-
-fun sampleTickets(): List<RepairTicket> = listOf(
-    RepairTicket(
-        id = "SC-2401",
-        ticketNumber = "SC-2401",
-        deviceName = "Google Pixel 6 Pro",
-        catalogId = "1",
-        status = TicketStatus.NEW,
-        severity = 2
-    ),
-    RepairTicket(
-        id = "SC-2402",
-        ticketNumber = "SC-2402",
-        deviceName = "Apple iPhone 12 Mini, 256GB, Blue",
-        catalogId = "2",
-        status = TicketStatus.DIAGNOSING,
-        severity = 3
-    ),
-    RepairTicket(
-        id = "SC-2403",
-        ticketNumber = "SC-2403",
-        deviceName = "Apple iPhone 12 Pro Max",
-        catalogId = "3",
-        status = TicketStatus.DIAGNOSING,
-        severity = 2,
-        diagnosticsDone = true,
-        partsInStock = true,
-        estimateRub = 5000
-    ),
-    RepairTicket(
-        id = "SC-2404",
-        ticketNumber = "SC-2404",
-        deviceName = "Apple iPhone 11, 64GB",
-        catalogId = "4",
-        status = TicketStatus.WAITING_PARTS,
-        severity = 4,
-        diagnosticsDone = true,
-        estimateRub = 10000
-    ),
-    RepairTicket(
-        id = "SC-2405",
-        ticketNumber = "SC-2405",
-        deviceName = "Samsung Galaxy Z Fold2",
-        catalogId = "5",
-        status = TicketStatus.DIAGNOSING,
-        severity = 5,
-        diagnosticsDone = true,
-        partsInStock = true,
-        clientApproved = true,
-        estimateRub = 12500
-    ),
-    RepairTicket(
-        id = "SC-2406",
-        ticketNumber = "SC-2406",
-        deviceName = "Apple AirPods",
-        catalogId = "6",
-        status = TicketStatus.REPAIRING,
-        severity = 3,
-        diagnosticsDone = true,
-        partsInStock = true,
-        clientApproved = true,
-        isPaid = true,
-        estimateRub = 7500
-    ),
-    RepairTicket(
-        id = "SC-2407",
-        ticketNumber = "SC-2407",
-        deviceName = "Apple MacBook Pro 16",
-        catalogId = "7",
-        status = TicketStatus.READY,
-        severity = 2,
-        diagnosticsDone = true,
-        partsInStock = true,
-        clientApproved = true,
-        isPaid = true,
-        estimateRub = 5000
-    ),
-    RepairTicket(
-        id = "SC-2408",
-        ticketNumber = "SC-2408",
-        deviceName = "Apple Watch Series 8",
-        catalogId = "8",
-        status = TicketStatus.ISSUED,
-        severity = 1,
-        diagnosticsDone = true,
-        partsInStock = true,
-        clientApproved = true,
-        isWarranty = true,
-        estimateRub = 2500
-    ),
-    RepairTicket(
-        id = "SC-2409",
-        ticketNumber = "SC-2409",
-        deviceName = "Beats Studio3 Wireless",
-        catalogId = "9",
-        status = TicketStatus.REJECTED,
-        severity = 5,
-        diagnosticsDone = true,
-        estimateRub = 12500
-    ),
-    RepairTicket(
-        id = "SC-2410",
-        ticketNumber = "SC-2410",
-        deviceName = "Apple iPad Mini 5th Gen",
-        catalogId = "10",
-        status = TicketStatus.NEW,
-        severity = 1,
-        isWarranty = true
-    ),
-    RepairTicket(
-        id = "SC-2411",
-        ticketNumber = "SC-2411",
-        deviceName = "Apple iPad Mini 5th Gen",
-        catalogId = "11",
-        status = TicketStatus.DIAGNOSING,
-        severity = 2,
-        diagnosticsDone = true,
-        partsInStock = true,
-        estimateRub = 5000
-    ),
-    RepairTicket(
-        id = "SC-2412",
-        ticketNumber = "SC-2412",
-        deviceName = "Устройство без каталога",
-        catalogId = null,
-        status = TicketStatus.READY,
-        severity = 3,
-        diagnosticsDone = true,
-        partsInStock = true,
-        clientApproved = true,
-        isPaid = true,
-        estimateRub = 7500
-    )
+private fun TicketEntity.toDomain() = RepairTicket(
+    id = id,
+    ticketNumber = ticketNumber,
+    deviceName = deviceName,
+    catalogId = catalogId,
+    status = TicketStatus.valueOf(status),
+    severity = severity,
+    diagnosticsDone = diagnosticsDone,
+    partsInStock = partsInStock,
+    clientApproved = clientApproved,
+    isPaid = isPaid,
+    isWarranty = isWarranty,
+    estimateRub = estimateRub,
+    clientPhone = clientPhone
 )
+
+private fun RepairTicket.toEntity() = TicketEntity(
+    id = id,
+    ticketNumber = ticketNumber,
+    deviceName = deviceName,
+    catalogId = catalogId,
+    status = status.name,
+    severity = severity,
+    diagnosticsDone = diagnosticsDone,
+    partsInStock = partsInStock,
+    clientApproved = clientApproved,
+    isPaid = isPaid,
+    isWarranty = isWarranty,
+    estimateRub = estimateRub,
+    clientPhone = clientPhone
+)
+
+private fun CatalogDeviceDto.toSpecs(): String = when (val payload = data) {
+    is JsonObject -> payload.entries.joinToString(separator = "\n") { (key, value) ->
+        val text = (value as? JsonPrimitive)?.contentOrNull ?: value.toString()
+        "$key: $text"
+    }
+    null -> "Характеристики не указаны"
+    else -> payload.toString()
+}

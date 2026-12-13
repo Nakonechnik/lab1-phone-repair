@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
 import com.example.phonerepair.ui.DeviceNameDialog
+import com.example.phonerepair.ui.formatFetchedAt
 import com.example.phonerepair.ui.theme.DangerRed
 import com.example.phonerepair.ui.theme.MutedGray
 import com.example.phonerepair.ui.theme.ReadyGreen
@@ -50,6 +52,7 @@ fun TicketDetailScreen(
     state: TicketDetailUiState,
     onBack: () -> Unit,
     onRenameDevice: (String) -> Unit,
+    onUpdatePhone: (String) -> Unit,
     onRetrySupplierInfo: () -> Unit,
     onStartDiagnostics: () -> Unit,
     onFinishDiagnostics: () -> Unit,
@@ -67,6 +70,17 @@ fun TicketDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val ticket = state.ticket
+    if (!state.loaded) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(text = "Открываем заявку...")
+        }
+        return
+    }
     if (ticket == null) {
         Column(
             modifier = modifier
@@ -88,6 +102,7 @@ fun TicketDetailScreen(
     val screenBg = screenBackground(ticket)
     val actionsLocked = ticket.isTerminal
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
+    var phoneDraft by rememberSaveable(ticket.clientPhone) { mutableStateOf(ticket.clientPhone) }
 
     Column(
         modifier = modifier
@@ -128,8 +143,14 @@ fun TicketDetailScreen(
         Spacer(modifier = Modifier.height(12.dp))
         SupplierInfoCard(
             state = state.supplierInfo,
+            fetchedAt = state.supplierFetchedAt,
+            fromCache = state.supplierFromCache,
             onRetry = onRetrySupplierInfo
         )
+        if (state.handover != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            HandoverCard(issuedAt = state.handover.issuedAt)
+        }
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
@@ -143,6 +164,22 @@ fun TicketDetailScreen(
         PropertyRow("Запчасти на складе", yesNo(ticket.partsInStock))
         PropertyRow("Согласие клиента", yesNo(ticket.clientApproved))
         PropertyRow("Оплачено", yesNo(ticket.isPaid))
+        PropertyRow("Телефон клиента", ticket.clientPhone.ifBlank { "-" })
+        if (ticket.canEditPhone) {
+            OutlinedTextField(
+                value = phoneDraft,
+                onValueChange = { phoneDraft = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Телефон клиента") }
+            )
+            OutlinedButton(
+                onClick = { onUpdatePhone(phoneDraft) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Сохранить телефон")
+            }
+        }
         PropertyRow("Гарантийный ремонт", yesNo(ticket.isWarranty))
         PropertyRow("Смета", if (ticket.estimateRub > 0) "${ticket.estimateRub} руб." else "-")
 
@@ -329,8 +366,31 @@ private fun readyAfterDiagnosticsMessage(ticket: RepairTicket): String {
 private val PrimaryBlueBanner = Color(0xFF1D4ED8)
 
 @Composable
+private fun HandoverCard(issuedAt: Long) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "Акт выдачи",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Устройство выдано ${formatFetchedAt(issuedAt)}. Запись акта и статус заявки сохраняются вместе.",
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
 private fun SupplierInfoCard(
     state: SupplierInfoUiState,
+    fetchedAt: Long?,
+    fromCache: Boolean,
     onRetry: () -> Unit
 ) {
     Card(
@@ -366,6 +426,17 @@ private fun SupplierInfoCard(
                         text = state.details.specs,
                         color = TextSecondary
                     )
+                    if (fetchedAt != null) {
+                        Text(
+                            text = "Сохранено на устройстве ${formatFetchedAt(fetchedAt)}. Данные поставщика могут устареть.",
+                            color = TextSecondary
+                        )
+                    }
+                    if (fromCache) {
+                        Button(onClick = onRetry) {
+                            Text("Обновить с сервера")
+                        }
+                    }
                 }
                 SupplierInfoUiState.MissingLink -> {
                     Text(
@@ -373,20 +444,8 @@ private fun SupplierInfoCard(
                         color = TextSecondary
                     )
                 }
-                SupplierInfoUiState.NotFound -> {
-                    Text(
-                        text = "Устройство не найдено в каталоге поставщика.",
-                        color = TextSecondary
-                    )
-                }
-                is SupplierInfoUiState.Error -> {
-                    Text(
-                        text = if (state.canRetry) {
-                            "Не удалось загрузить данные поставщика."
-                        } else {
-                            "Не удалось прочитать ответ сервера."
-                        }
-                    )
+                SupplierInfoUiState.Error -> {
+                    Text(text = "Не удалось загрузить данные поставщика.")
                     Button(onClick = onRetry) {
                         Text("Повторить")
                     }

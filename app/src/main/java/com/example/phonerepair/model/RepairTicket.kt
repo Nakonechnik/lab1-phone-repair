@@ -22,7 +22,8 @@ data class RepairTicket(
     val clientApproved: Boolean = false,
     val isPaid: Boolean = false,
     val isWarranty: Boolean = false,
-    val estimateRub: Int = 0
+    val estimateRub: Int = 0,
+    val clientPhone: String = ""
 ) {
     val canStartDiagnostics: Boolean
         get() = status == TicketStatus.NEW
@@ -53,6 +54,9 @@ data class RepairTicket(
 
     val canRenameDevice: Boolean
         get() = status == TicketStatus.NEW
+
+    val canEditPhone: Boolean
+        get() = !isTerminal
 
     val canStartRepair: Boolean
         get() = status == TicketStatus.DIAGNOSING &&

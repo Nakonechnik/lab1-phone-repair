@@ -1,8 +1,10 @@
 package com.example.phonerepair.data
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import retrofit2.HttpException
 import java.io.IOException
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.milliseconds
 
 suspend fun <T> retryIO(
@@ -14,7 +16,8 @@ suspend fun <T> retryIO(
     repeat(times - 1) {
         try {
             return block()
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            if (!coroutineContext.isActive) throw e
         } catch (e: HttpException) {
             if (e.code() < 500) throw e
         }

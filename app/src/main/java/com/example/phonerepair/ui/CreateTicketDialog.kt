@@ -25,12 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.phonerepair.model.CatalogDevice
-import com.example.phonerepair.ui.list.CatalogUiState
 import com.example.phonerepair.ui.theme.TextSecondary
 
 @Composable
 fun CreateTicketDialog(
-    catalog: CatalogUiState,
+    catalog: List<CatalogDevice>,
+    catalogFetchedAt: Long?,
+    catalogRefreshing: Boolean,
+    catalogError: Boolean,
     onRetryCatalog: () -> Unit,
     onConfirm: (deviceName: String, catalogId: String?) -> Unit,
     onDismiss: () -> Unit
@@ -44,41 +46,44 @@ fun CreateTicketDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Можно сразу ввести название вручную, не дожидаясь каталога.",
+                    text = "Название можно ввести сразу, каталог для этого не нужен.",
                     color = TextSecondary
                 )
-                ManualNameField(
+                OutlinedTextField(
                     value = manualName,
-                    onValueChange = { manualName = it }
+                    onValueChange = { manualName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Название устройства") }
                 )
                 HorizontalDivider()
-                when (catalog) {
-                    CatalogUiState.Loading -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator()
-                            Text("Загружаем каталог поставщика...")
+                CatalogStatus(
+                    fetchedAt = catalogFetchedAt,
+                    refreshing = catalogRefreshing,
+                    error = catalogError,
+                    onRetry = onRetryCatalog
+                )
+                if (catalog.isNotEmpty()) {
+                    Text(
+                        text = "Или выберите устройство из сохранённого каталога",
+                        color = TextSecondary
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                    ) {
+                        items(catalog, key = { it.id }) { device ->
+                            Text(
+                                text = device.name,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onConfirm(device.name, device.id) }
+                                    .padding(vertical = 10.dp)
+                            )
+                            HorizontalDivider()
                         }
-                    }
-                    is CatalogUiState.Error -> {
-                        Text("Каталог недоступен. Можно повторить загрузку или создать заявку вручную.")
-                        TextButton(onClick = onRetryCatalog) {
-                            Text("Повторить загрузку каталога")
-                        }
-                    }
-                    is CatalogUiState.Ready -> {
-                        Text(
-                            text = "Или выберите устройство из каталога",
-                            color = TextSecondary
-                        )
-                        CatalogDeviceList(
-                            devices = catalog.devices,
-                            onSelect = { device ->
-                                onConfirm(device.name, device.id)
-                            }
-                        )
                     }
                 }
             }
@@ -100,39 +105,39 @@ fun CreateTicketDialog(
 }
 
 @Composable
-private fun ManualNameField(
-    value: String,
-    onValueChange: (String) -> Unit
+private fun CatalogStatus(
+    fetchedAt: Long?,
+    refreshing: Boolean,
+    error: Boolean,
+    onRetry: () -> Unit
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        label = { Text("Название устройства") }
-    )
-}
-
-@Composable
-private fun CatalogDeviceList(
-    devices: List<CatalogDevice>,
-    onSelect: (CatalogDevice) -> Unit
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 220.dp)
-    ) {
-        items(devices, key = { it.id }) { device ->
+    when {
+        refreshing && fetchedAt == null -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator()
+                Text("Загружаем каталог поставщика...")
+            }
+        }
+        fetchedAt != null -> {
             Text(
-                text = device.name,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(device) }
-                    .padding(vertical = 10.dp)
+                text = "Каталог обновлён ${formatFetchedAt(fetchedAt)}. Без сети показана сохранённая копия, она может устареть.",
+                color = TextSecondary
             )
-            HorizontalDivider()
+            if (error) {
+                Text("Сейчас сервер недоступен. Можно повторить загрузку.")
+                TextButton(onClick = onRetry) {
+                    Text("Повторить загрузку каталога")
+                }
+            }
+        }
+        error -> {
+            Text("Каталог ещё не сохранён на устройстве, а сервер недоступен. Создайте заявку вручную или повторите загрузку.")
+            TextButton(onClick = onRetry) {
+                Text("Повторить загрузку каталога")
+            }
         }
     }
 }

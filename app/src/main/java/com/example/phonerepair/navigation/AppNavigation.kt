@@ -2,14 +2,13 @@ package com.example.phonerepair.navigation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import com.example.phonerepair.data.RepairRepository
 import com.example.phonerepair.ui.detail.TicketDetailScreen
 import com.example.phonerepair.ui.detail.TicketDetailViewModel
 import com.example.phonerepair.ui.list.TicketListScreen
@@ -23,10 +22,7 @@ data object TicketListKey : NavKey
 data class TicketDetailKey(val ticketId: String) : NavKey
 
 @Composable
-fun AppNavigation(
-    repo: RepairRepository,
-    modifier: Modifier = Modifier
-) {
+fun AppNavigation(modifier: Modifier = Modifier) {
     val backStack = rememberNavBackStack(TicketListKey)
 
     NavDisplay(
@@ -39,7 +35,7 @@ fun AppNavigation(
         ),
         entryProvider = entryProvider {
             entry<TicketListKey> {
-                val viewModel = viewModel { TicketListViewModel(repo) }
+                val viewModel: TicketListViewModel = hiltViewModel()
                 TicketListScreen(
                     state = viewModel.uiState,
                     onOpenTicket = { id ->
@@ -49,11 +45,17 @@ fun AppNavigation(
                     },
                     onAdd = viewModel::onAdd,
                     onDelete = viewModel::onDelete,
-                    onRetryCatalog = viewModel::onRetryCatalog
+                    onRetryCatalog = viewModel::onRetryCatalog,
+                    onStatusFilter = viewModel::onStatusFilter,
+                    onWarrantyOnly = viewModel::onWarrantyOnly,
+                    onSort = viewModel::onSort,
+                    onTestMode = viewModel::onTestMode
                 )
             }
             entry<TicketDetailKey> { key ->
-                val viewModel = viewModel { TicketDetailViewModel(key.ticketId, repo) }
+                val viewModel = hiltViewModel<TicketDetailViewModel, TicketDetailViewModel.Factory>(
+                    creationCallback = { factory -> factory.create(key.ticketId) }
+                )
                 val close: () -> Unit = {
                     if (backStack.lastOrNull() == key) {
                         backStack.removeLastOrNull()
@@ -63,6 +65,7 @@ fun AppNavigation(
                     state = viewModel.uiState,
                     onBack = close,
                     onRenameDevice = viewModel::renameDevice,
+                    onUpdatePhone = viewModel::updatePhone,
                     onRetrySupplierInfo = viewModel::onRetrySupplierInfo,
                     onStartDiagnostics = viewModel::startDiagnostics,
                     onFinishDiagnostics = viewModel::finishDiagnostics,
