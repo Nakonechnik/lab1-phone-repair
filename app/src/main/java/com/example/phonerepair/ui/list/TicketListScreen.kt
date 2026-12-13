@@ -6,13 +6,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,12 +26,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,9 +63,10 @@ fun TicketListScreen(
     onOpenTicket: (String) -> Unit,
     onAdd: (deviceName: String, catalogId: String?) -> Unit,
     onDelete: (String) -> Unit,
-    onRetryCatalog: () -> Unit,
+    onRefreshCatalog: () -> Unit,
     onStatusFilter: (TicketStatus?) -> Unit,
     onWarrantyOnly: (Boolean) -> Unit,
+    onResetFilters: () -> Unit,
     onSort: (TicketSort) -> Unit,
     onTestMode: (NetworkTestMode) -> Unit,
     modifier: Modifier = Modifier
@@ -85,19 +91,33 @@ fun TicketListScreen(
                     color = TextSecondary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                CatalogBanner(state = state, onRetry = onRetryCatalog)
+                CatalogBanner(state = state, onRefresh = onRefreshCatalog)
+                if (state.testModeAvailable) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TestModePanel(state = state, onTestMode = onTestMode)
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(text = "Фильтр", fontWeight = FontWeight.SemiBold)
-                FilterRow(state = state, onStatusFilter = onStatusFilter, onWarrantyOnly = onWarrantyOnly)
+                FilterRow(
+                    state = state,
+                    onStatusFilter = onStatusFilter,
+                    onWarrantyOnly = onWarrantyOnly,
+                    onResetFilters = onResetFilters
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(text = "Сортировка", fontWeight = FontWeight.SemiBold)
                 SortRow(state = state, onSort = onSort)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "Проверка сети", fontWeight = FontWeight.SemiBold)
-                TestModeRow(state = state, onTestMode = onTestMode)
                 Spacer(modifier = Modifier.height(12.dp))
             }
-            if (state.tickets.isEmpty()) {
+            if (!state.ticketsLoaded) {
+                item {
+                    Text(
+                        text = "Загружаем заявки...",
+                        color = TextSecondary,
+                        modifier = Modifier.padding(vertical = 24.dp)
+                    )
+                }
+            } else if (state.tickets.isEmpty()) {
                 item {
                     Text(
                         text = "По этому фильтру заявок нет.",
@@ -133,7 +153,7 @@ fun TicketListScreen(
             catalogFetchedAt = state.catalogFetchedAt,
             catalogRefreshing = state.catalogRefreshing,
             catalogError = state.catalogError,
-            onRetryCatalog = onRetryCatalog,
+            onRetryCatalog = onRefreshCatalog,
             onConfirm = { name, catalogId ->
                 onAdd(name, catalogId)
                 showAddDialog = false
@@ -144,21 +164,77 @@ fun TicketListScreen(
 }
 
 @Composable
-private fun CatalogBanner(state: TicketListUiState, onRetry: () -> Unit) {
+private fun CatalogBanner(state: TicketListUiState, onRefresh: () -> Unit) {
     val fetchedAt = state.catalogFetchedAt
-    val text = when {
-        state.catalogRefreshing && fetchedAt == null -> "Загружаем каталог поставщика..."
-        fetchedAt != null && state.catalogError ->
-            "Сервер недоступен. Показан каталог от ${formatFetchedAt(fetchedAt)}, он может устареть."
-        fetchedAt != null ->
-            "Каталог поставщика от ${formatFetchedAt(fetchedAt)}. Без сети используется эта копия, она может устареть."
-        state.catalogError -> "Каталог ещё не сохранён, сервер недоступен."
-        else -> "Каталог поставщика ещё не загружен."
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (state.catalogError) Color(0xFFFFF4E5) else Color.White
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(text = "Каталог поставщика", fontWeight = FontWeight.SemiBold)
+            Text(
+                text = if (fetchedAt != null) {
+                    "Последнее обновление: ${formatFetchedAt(fetchedAt)}. Без сети показывается эта копия, данные могут быть устаревшими."
+                } else {
+                    "Каталог ещё не сохранён на устройстве."
+                },
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            if (state.catalogError) {
+                Text(
+                    text = "Не удалось обновить каталог с сервера.",
+                    color = DangerRed,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (state.catalogRefreshing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(text = "Обновляем с сервера...", style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                TextButton(onClick = onRefresh) {
+                    Text(if (state.catalogError) "Повторить" else "Обновить каталог")
+                }
+            }
+        }
     }
-    Text(text = text, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
-    if (state.catalogError) {
-        androidx.compose.material3.TextButton(onClick = onRetry) {
-            Text("Повторить загрузку")
+}
+
+@Composable
+private fun TestModePanel(state: TicketListUiState, onTestMode: (NetworkTestMode) -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF))
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(text = "Тестовый режим сети", fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Есть только в debug-сборке. Действует на следующий запрос к серверу.",
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TestChip("Обычный", NetworkTestMode.NORMAL, state.testMode, onTestMode)
+                TestChip("Медленный ответ", NetworkTestMode.SLOW, state.testMode, onTestMode)
+                TestChip("Ошибка сервера", NetworkTestMode.SERVER_ERROR, state.testMode, onTestMode)
+                TestChip("Нет сети", NetworkTestMode.OFFLINE, state.testMode, onTestMode)
+            }
         }
     }
 }
@@ -167,7 +243,8 @@ private fun CatalogBanner(state: TicketListUiState, onRetry: () -> Unit) {
 private fun FilterRow(
     state: TicketListUiState,
     onStatusFilter: (TicketStatus?) -> Unit,
-    onWarrantyOnly: (Boolean) -> Unit
+    onWarrantyOnly: (Boolean) -> Unit,
+    onResetFilters: () -> Unit
 ) {
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -175,10 +252,7 @@ private fun FilterRow(
     ) {
         FilterChip(
             selected = state.statusFilter == null && !state.warrantyOnly,
-            onClick = {
-                onStatusFilter(null)
-                onWarrantyOnly(false)
-            },
+            onClick = onResetFilters,
             label = { Text("Все") }
         )
         TicketStatus.entries.forEach { status ->
@@ -221,19 +295,6 @@ private fun SortRow(state: TicketListUiState, onSort: (TicketSort) -> Unit) {
 }
 
 @Composable
-private fun TestModeRow(state: TicketListUiState, onTestMode: (NetworkTestMode) -> Unit) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        TestChip("Обычный", NetworkTestMode.NORMAL, state.testMode, onTestMode)
-        TestChip("Медленно", NetworkTestMode.SLOW, state.testMode, onTestMode)
-        TestChip("Ошибка сервера", NetworkTestMode.SERVER_ERROR, state.testMode, onTestMode)
-        TestChip("Нет сети", NetworkTestMode.OFFLINE, state.testMode, onTestMode)
-    }
-}
-
-@Composable
 private fun TestChip(
     label: String,
     mode: NetworkTestMode,
@@ -262,13 +323,15 @@ private fun TicketListItem(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .width(8.dp)
-                    .height(96.dp)
+                    .fillMaxHeight()
                     .background(accent)
             )
             Column(
@@ -286,8 +349,17 @@ private fun TicketListItem(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
+                Text(
+                    text = ticketFacts(ticket),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
                 if (ticket.clientPhone.isNotBlank()) {
-                    Text(text = ticket.clientPhone, color = TextSecondary)
+                    Text(
+                        text = ticket.clientPhone,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 StatusChip(ticket = ticket, accent = accent)
@@ -327,6 +399,12 @@ private fun statusAccent(ticket: RepairTicket): Color {
         else -> Color(0xFF94A3B8)
     }
 }
+
+private fun ticketFacts(ticket: RepairTicket): String = buildList {
+    add("сложность ${ticket.severity}/5")
+    add(if (ticket.estimateRub > 0) "смета ${ticket.estimateRub} руб." else "смета не рассчитана")
+    if (ticket.isWarranty) add("гарантия")
+}.joinToString(", ").replaceFirstChar { it.uppercase() }
 
 private fun TicketStatus.shortTitle(): String = when (this) {
     TicketStatus.NEW -> "Новые"

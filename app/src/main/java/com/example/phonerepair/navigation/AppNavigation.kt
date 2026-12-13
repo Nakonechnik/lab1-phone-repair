@@ -45,9 +45,10 @@ fun AppNavigation(modifier: Modifier = Modifier) {
                     },
                     onAdd = viewModel::onAdd,
                     onDelete = viewModel::onDelete,
-                    onRetryCatalog = viewModel::onRetryCatalog,
+                    onRefreshCatalog = viewModel::onRefreshCatalog,
                     onStatusFilter = viewModel::onStatusFilter,
                     onWarrantyOnly = viewModel::onWarrantyOnly,
+                    onResetFilters = viewModel::onResetFilters,
                     onSort = viewModel::onSort,
                     onTestMode = viewModel::onTestMode
                 )
@@ -66,7 +67,7 @@ fun AppNavigation(modifier: Modifier = Modifier) {
                     onBack = close,
                     onRenameDevice = viewModel::renameDevice,
                     onUpdatePhone = viewModel::updatePhone,
-                    onRetrySupplierInfo = viewModel::onRetrySupplierInfo,
+                    onRefreshSupplierInfo = viewModel::onRefreshSupplierInfo,
                     onStartDiagnostics = viewModel::startDiagnostics,
                     onFinishDiagnostics = viewModel::finishDiagnostics,
                     onMarkPartsArrived = viewModel::markPartsArrived,

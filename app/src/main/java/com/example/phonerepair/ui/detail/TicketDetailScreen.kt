@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
@@ -53,7 +56,7 @@ fun TicketDetailScreen(
     onBack: () -> Unit,
     onRenameDevice: (String) -> Unit,
     onUpdatePhone: (String) -> Unit,
-    onRetrySupplierInfo: () -> Unit,
+    onRefreshSupplierInfo: () -> Unit,
     onStartDiagnostics: () -> Unit,
     onFinishDiagnostics: () -> Unit,
     onMarkPartsArrived: () -> Unit,
@@ -100,7 +103,6 @@ fun TicketDetailScreen(
     }
 
     val screenBg = screenBackground(ticket)
-    val actionsLocked = ticket.isTerminal
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var phoneDraft by rememberSaveable(ticket.clientPhone) { mutableStateOf(ticket.clientPhone) }
 
@@ -143,9 +145,7 @@ fun TicketDetailScreen(
         Spacer(modifier = Modifier.height(12.dp))
         SupplierInfoCard(
             state = state.supplierInfo,
-            fetchedAt = state.supplierFetchedAt,
-            fromCache = state.supplierFromCache,
-            onRetry = onRetrySupplierInfo
+            onRefresh = onRefreshSupplierInfo
         )
         if (state.handover != null) {
             Spacer(modifier = Modifier.height(12.dp))
@@ -164,24 +164,28 @@ fun TicketDetailScreen(
         PropertyRow("Запчасти на складе", yesNo(ticket.partsInStock))
         PropertyRow("Согласие клиента", yesNo(ticket.clientApproved))
         PropertyRow("Оплачено", yesNo(ticket.isPaid))
-        PropertyRow("Телефон клиента", ticket.clientPhone.ifBlank { "-" })
+        PropertyRow("Гарантийный ремонт", yesNo(ticket.isWarranty))
+        PropertyRow("Смета", if (ticket.estimateRub > 0) "${ticket.estimateRub} руб." else "-")
         if (ticket.canEditPhone) {
+            Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = phoneDraft,
                 onValueChange = { phoneDraft = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Телефон клиента") }
+                label = { Text("Телефон клиента") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
             )
             OutlinedButton(
                 onClick = { onUpdatePhone(phoneDraft) },
+                enabled = phoneDraft.trim() != ticket.clientPhone,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Сохранить телефон")
             }
+        } else {
+            PropertyRow("Телефон клиента", ticket.clientPhone.ifBlank { "-" })
         }
-        PropertyRow("Гарантийный ремонт", yesNo(ticket.isWarranty))
-        PropertyRow("Смета", if (ticket.estimateRub > 0) "${ticket.estimateRub} руб." else "-")
 
         Spacer(modifier = Modifier.height(16.dp))
         HorizontalDivider()
@@ -197,61 +201,61 @@ fun TicketDetailScreen(
         if (ticket.status == TicketStatus.NEW) {
             SeverityControls(
                 severity = ticket.severity,
-                enabled = ticket.canChangeSeverity && !actionsLocked,
+                enabled = ticket.canChangeSeverity,
                 onMinus = onDecreaseSeverity,
                 onPlus = onIncreaseSeverity
             )
             Spacer(modifier = Modifier.height(8.dp))
             ActionButton(
                 text = if (ticket.isWarranty) "Снять гарантию" else "Гарантийный ремонт",
-                enabled = ticket.canToggleWarranty && !actionsLocked,
+                enabled = ticket.canToggleWarranty,
                 onClick = onToggleWarranty
             )
         }
 
         ActionButton(
             text = "Начать диагностику",
-            enabled = ticket.canStartDiagnostics && !actionsLocked,
+            enabled = ticket.canStartDiagnostics,
             onClick = onStartDiagnostics
         )
         ActionButton(
             text = "Завершить диагностику",
-            enabled = ticket.canFinishDiagnostics && !actionsLocked,
+            enabled = ticket.canFinishDiagnostics,
             onClick = onFinishDiagnostics
         )
         ActionButton(
             text = "Запчасти поступили",
-            enabled = ticket.canMarkPartsArrived && !actionsLocked,
+            enabled = ticket.canMarkPartsArrived,
             onClick = onMarkPartsArrived
         )
         ActionButton(
             text = "Клиент согласовал смету",
-            enabled = ticket.canApprove && !actionsLocked,
+            enabled = ticket.canApprove,
             onClick = onApproveByClient
         )
         ActionButton(
             text = "Оплатить ремонт",
-            enabled = ticket.canPay && !actionsLocked,
+            enabled = ticket.canPay,
             onClick = onPay
         )
         ActionButton(
             text = "Начать ремонт",
-            enabled = ticket.canStartRepair && !actionsLocked,
+            enabled = ticket.canStartRepair,
             onClick = onStartRepair
         )
         ActionButton(
             text = "Завершить ремонт",
-            enabled = ticket.canCompleteRepair && !actionsLocked,
+            enabled = ticket.canCompleteRepair,
             onClick = onCompleteRepair
         )
         ActionButton(
             text = "Выдать устройство",
-            enabled = ticket.canIssue && !actionsLocked,
+            enabled = ticket.canIssue,
             onClick = onIssueToClient
         )
         ActionButton(
             text = "Отклонить заявку",
-            enabled = ticket.canReject && !actionsLocked,
+            enabled = ticket.canReject,
             onClick = onReject,
             containerColor = DangerRed
         )
@@ -311,7 +315,7 @@ private fun StatusBanner(ticket: RepairTicket) {
         ticket.status == TicketStatus.REPAIRING -> Triple(
             PrimaryBlueBanner,
             Color.White,
-            "Идёт ремонт. Изменение условий заявки заблокировано."
+            "Идёт ремонт. Условия ремонта менять нельзя, телефон клиента можно обновить."
         )
         else -> Triple(
             Color(0xFFE2E8F0),
@@ -389,9 +393,7 @@ private fun HandoverCard(issuedAt: Long) {
 @Composable
 private fun SupplierInfoCard(
     state: SupplierInfoUiState,
-    fetchedAt: Long?,
-    fromCache: Boolean,
-    onRetry: () -> Unit
+    onRefresh: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -426,14 +428,29 @@ private fun SupplierInfoCard(
                         text = state.details.specs,
                         color = TextSecondary
                     )
-                    if (fetchedAt != null) {
+                    Text(
+                        text = "Последнее обновление: ${formatFetchedAt(state.fetchedAt)}. Данные поставщика могут быть устаревшими.",
+                        color = TextSecondary
+                    )
+                    if (state.refreshFailed) {
                         Text(
-                            text = "Сохранено на устройстве ${formatFetchedAt(fetchedAt)}. Данные поставщика могут устареть.",
-                            color = TextSecondary
+                            text = "Сервер недоступен, показана сохранённая копия.",
+                            color = DangerRed
                         )
                     }
-                    if (fromCache) {
-                        Button(onClick = onRetry) {
+                    if (state.refreshing) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text("Обновляем с сервера...")
+                        }
+                    } else {
+                        OutlinedButton(onClick = onRefresh) {
                             Text("Обновить с сервера")
                         }
                     }
@@ -445,8 +462,8 @@ private fun SupplierInfoCard(
                     )
                 }
                 SupplierInfoUiState.Error -> {
-                    Text(text = "Не удалось загрузить данные поставщика.")
-                    Button(onClick = onRetry) {
+                    Text(text = "Не удалось загрузить данные поставщика, сохранённой копии ещё нет.")
+                    Button(onClick = onRefresh) {
                         Text("Повторить")
                     }
                 }

@@ -5,6 +5,7 @@ import androidx.room3.Room
 import com.example.phonerepair.data.db.MIGRATION_1_2
 import com.example.phonerepair.data.db.RepairDao
 import com.example.phonerepair.data.db.RepairDatabase
+import com.example.phonerepair.data.db.StarterDataCallback
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -17,9 +18,13 @@ import javax.inject.Singleton
 object DatabaseModule {
     @Provides
     @Singleton
-    fun database(@ApplicationContext context: Context): RepairDatabase =
+    fun database(
+        @ApplicationContext context: Context,
+        starterData: StarterDataCallback
+    ): RepairDatabase =
         Room.databaseBuilder<RepairDatabase>(context, "repair.db")
             .addMigrations(MIGRATION_1_2)
+            .addCallback(starterData)
             .build()
 
     @Provides

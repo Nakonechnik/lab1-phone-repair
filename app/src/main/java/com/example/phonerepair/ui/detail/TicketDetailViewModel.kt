@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.phonerepair.data.CachedDevice
 import com.example.phonerepair.data.HandoverAct
+import com.example.phonerepair.data.RefreshResult
 import com.example.phonerepair.data.RepairRepository
 import com.example.phonerepair.model.DeviceDetails
 import com.example.phonerepair.model.RepairTicket
@@ -19,18 +20,21 @@ import kotlinx.coroutines.launch
 
 sealed interface SupplierInfoUiState {
     data object Loading : SupplierInfoUiState
-    data class Content(val details: DeviceDetails) : SupplierInfoUiState
     data object MissingLink : SupplierInfoUiState
     data object Error : SupplierInfoUiState
+    data class Content(
+        val details: DeviceDetails,
+        val fetchedAt: Long,
+        val refreshing: Boolean,
+        val refreshFailed: Boolean
+    ) : SupplierInfoUiState
 }
 
 data class TicketDetailUiState(
     val ticket: RepairTicket? = null,
     val loaded: Boolean = false,
     val handover: HandoverAct? = null,
-    val supplierInfo: SupplierInfoUiState = SupplierInfoUiState.Loading,
-    val supplierFetchedAt: Long? = null,
-    val supplierFromCache: Boolean = false
+    val supplierInfo: SupplierInfoUiState = SupplierInfoUiState.Loading
 )
 
 @HiltViewModel(assistedFactory = TicketDetailViewModel.Factory::class)
@@ -42,7 +46,7 @@ class TicketDetailViewModel @AssistedInject constructor(
         private set
 
     private var cachedDevice: CachedDevice? = null
-    private var supplierLoading = false
+    private var supplierRefreshing = false
     private var supplierFailed = false
     private var refreshJob: Job? = null
 
@@ -72,7 +76,7 @@ class TicketDetailViewModel @AssistedInject constructor(
         refreshSupplier()
     }
 
-    fun onRetrySupplierInfo() = refreshSupplier()
+    fun onRefreshSupplierInfo() = refreshSupplier()
 
     fun startDiagnostics() = launch { repo.startDiagnostics(ticketId) }
     fun finishDiagnostics() = launch { repo.finishDiagnostics(ticketId) }
@@ -93,12 +97,12 @@ class TicketDetailViewModel @AssistedInject constructor(
     private fun refreshSupplier() {
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
-            supplierLoading = true
+            supplierRefreshing = true
             supplierFailed = false
             publishSupplier()
-            val ok = repo.refreshDevice(ticketId)
-            supplierLoading = false
-            supplierFailed = !ok && uiState.ticket?.catalogId != null
+            val result = repo.refreshDevice(ticketId)
+            supplierRefreshing = false
+            supplierFailed = result == RefreshResult.FAILED
             publishSupplier()
         }
     }
@@ -109,18 +113,16 @@ class TicketDetailViewModel @AssistedInject constructor(
         val state = when {
             ticket == null -> SupplierInfoUiState.Loading
             ticket.catalogId == null -> SupplierInfoUiState.MissingLink
-            supplierLoading && cached == null -> SupplierInfoUiState.Loading
             cached != null -> SupplierInfoUiState.Content(
-                DeviceDetails(title = cached.name, specs = cached.specs)
+                details = DeviceDetails(title = cached.name, specs = cached.specs),
+                fetchedAt = cached.fetchedAt,
+                refreshing = supplierRefreshing,
+                refreshFailed = supplierFailed
             )
             supplierFailed -> SupplierInfoUiState.Error
             else -> SupplierInfoUiState.Loading
         }
-        uiState = uiState.copy(
-            supplierInfo = state,
-            supplierFetchedAt = cached?.fetchedAt,
-            supplierFromCache = cached != null && (supplierFailed || !supplierLoading)
-        )
+        uiState = uiState.copy(supplierInfo = state)
     }
 
     private fun launch(block: suspend () -> Unit) {

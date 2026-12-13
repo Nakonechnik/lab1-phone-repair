@@ -6,18 +6,12 @@ import com.example.phonerepair.data.db.HandoverEntity
 import com.example.phonerepair.data.db.RepairDao
 import com.example.phonerepair.data.db.RepairDatabase
 import com.example.phonerepair.data.db.TicketEntity
-import com.example.phonerepair.data.db.starterHandovers
-import com.example.phonerepair.data.db.starterTickets
-import com.example.phonerepair.di.ApplicationScope
 import com.example.phonerepair.model.CatalogDevice
-import com.example.phonerepair.model.DeviceDetails
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -48,25 +42,18 @@ data class CachedDevice(
     val fetchedAt: Long
 )
 
+enum class RefreshResult {
+    UPDATED,
+    NO_LINK,
+    FAILED
+}
+
 @Singleton
 class RepairRepository @Inject constructor(
     private val api: DeviceApi,
     private val db: RepairDatabase,
-    private val dao: RepairDao,
-    @param:ApplicationScope private val appScope: CoroutineScope
+    private val dao: RepairDao
 ) {
-    init {
-        appScope.launch {
-            if (dao.ticketCount() == 0) {
-                val tickets = starterTickets()
-                db.withWriteTransaction {
-                    dao.insertTickets(tickets)
-                    dao.insertHandovers(starterHandovers(tickets))
-                }
-            }
-        }
-    }
-
     fun observeTickets(query: TicketQuery): Flow<List<RepairTicket>> =
         dao.observeTickets(
             status = query.status?.name,
@@ -263,8 +250,8 @@ class RepairRepository @Inject constructor(
         false
     }
 
-    suspend fun refreshDevice(ticketId: String): Boolean {
-        val catalogId = dao.ticket(ticketId)?.catalogId ?: return false
+    suspend fun refreshDevice(ticketId: String): RefreshResult {
+        val catalogId = dao.ticket(ticketId)?.catalogId ?: return RefreshResult.NO_LINK
         return try {
             val dto = retryIO { api.device(catalogId) }
             dao.upsertCatalogDevice(
@@ -275,11 +262,11 @@ class RepairRepository @Inject constructor(
                     fetchedAt = System.currentTimeMillis()
                 )
             )
-            true
+            RefreshResult.UPDATED
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            false
+            RefreshResult.FAILED
         }
     }
 

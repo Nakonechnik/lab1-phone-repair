@@ -3,6 +3,7 @@ package com.example.phonerepair.ui.list
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.phonerepair.data.NetworkTestMode
@@ -23,6 +24,7 @@ import javax.inject.Inject
 
 data class TicketListUiState(
     val tickets: List<RepairTicket> = emptyList(),
+    val ticketsLoaded: Boolean = false,
     val catalog: List<CatalogDevice> = emptyList(),
     val catalogFetchedAt: Long? = null,
     val catalogRefreshing: Boolean = false,
@@ -30,6 +32,7 @@ data class TicketListUiState(
     val statusFilter: TicketStatus? = null,
     val warrantyOnly: Boolean = false,
     val sort: TicketSort = TicketSort.NUMBER,
+    val testModeAvailable: Boolean = false,
     val testMode: NetworkTestMode = NetworkTestMode.NORMAL
 )
 
@@ -37,18 +40,37 @@ data class TicketListUiState(
 @HiltViewModel
 class TicketListViewModel @Inject constructor(
     private val repo: RepairRepository,
-    private val testMode: TestModeStore
+    private val testMode: TestModeStore,
+    private val savedState: SavedStateHandle
 ) : ViewModel() {
-    var uiState by mutableStateOf(TicketListUiState())
+    private val query = MutableStateFlow(
+        TicketQuery(
+            status = savedState.get<String>(KEY_STATUS)?.let { saved ->
+                TicketStatus.entries.firstOrNull { it.name == saved }
+            },
+            warrantyOnly = savedState.get<Boolean>(KEY_WARRANTY) ?: false,
+            sort = savedState.get<String>(KEY_SORT)?.let { saved ->
+                TicketSort.entries.firstOrNull { it.name == saved }
+            } ?: TicketSort.NUMBER
+        )
+    )
+
+    var uiState by mutableStateOf(
+        TicketListUiState(
+            statusFilter = query.value.status,
+            warrantyOnly = query.value.warrantyOnly,
+            sort = query.value.sort,
+            testModeAvailable = testMode.available
+        )
+    )
         private set
 
-    private val query = MutableStateFlow(TicketQuery())
     private var refreshJob: Job? = null
 
     init {
         viewModelScope.launch {
             query.flatMapLatest { repo.observeTickets(it) }.collect { tickets ->
-                uiState = uiState.copy(tickets = tickets)
+                uiState = uiState.copy(tickets = tickets, ticketsLoaded = true)
             }
         }
         viewModelScope.launch {
@@ -69,26 +91,19 @@ class TicketListViewModel @Inject constructor(
         refreshCatalog()
     }
 
-    fun onStatusFilter(status: TicketStatus?) {
-        uiState = uiState.copy(statusFilter = status)
-        query.value = query.value.copy(status = status)
-    }
+    fun onStatusFilter(status: TicketStatus?) = updateQuery(query.value.copy(status = status))
 
-    fun onWarrantyOnly(enabled: Boolean) {
-        uiState = uiState.copy(warrantyOnly = enabled)
-        query.value = query.value.copy(warrantyOnly = enabled)
-    }
+    fun onWarrantyOnly(enabled: Boolean) = updateQuery(query.value.copy(warrantyOnly = enabled))
 
-    fun onSort(sort: TicketSort) {
-        uiState = uiState.copy(sort = sort)
-        query.value = query.value.copy(sort = sort)
-    }
+    fun onResetFilters() = updateQuery(query.value.copy(status = null, warrantyOnly = false))
+
+    fun onSort(sort: TicketSort) = updateQuery(query.value.copy(sort = sort))
 
     fun onTestMode(mode: NetworkTestMode) {
         testMode.set(mode)
     }
 
-    fun onRetryCatalog() = refreshCatalog()
+    fun onRefreshCatalog() = refreshCatalog()
 
     fun onAdd(deviceName: String, catalogId: String?) {
         viewModelScope.launch {
@@ -102,6 +117,18 @@ class TicketListViewModel @Inject constructor(
         }
     }
 
+    private fun updateQuery(newQuery: TicketQuery) {
+        savedState[KEY_STATUS] = newQuery.status?.name
+        savedState[KEY_WARRANTY] = newQuery.warrantyOnly
+        savedState[KEY_SORT] = newQuery.sort.name
+        query.value = newQuery
+        uiState = uiState.copy(
+            statusFilter = newQuery.status,
+            warrantyOnly = newQuery.warrantyOnly,
+            sort = newQuery.sort
+        )
+    }
+
     private fun refreshCatalog() {
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
@@ -109,5 +136,11 @@ class TicketListViewModel @Inject constructor(
             val ok = repo.refreshCatalog()
             uiState = uiState.copy(catalogRefreshing = false, catalogError = !ok)
         }
+    }
+
+    private companion object {
+        const val KEY_STATUS = "status"
+        const val KEY_WARRANTY = "warranty"
+        const val KEY_SORT = "sort"
     }
 }

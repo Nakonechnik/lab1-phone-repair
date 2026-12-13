@@ -21,9 +21,6 @@ interface RepairDao {
     )
     fun observeTickets(status: String?, warrantyOnly: Int, sortKey: String): Flow<List<TicketEntity>>
 
-    @Query("SELECT COUNT(*) FROM tickets")
-    suspend fun ticketCount(): Int
-
     @Query("SELECT * FROM tickets WHERE id = :id")
     suspend fun ticket(id: String): TicketEntity?
 
@@ -35,9 +32,6 @@ interface RepairDao {
 
     @Upsert
     suspend fun upsertTicket(ticket: TicketEntity)
-
-    @Insert
-    suspend fun insertTickets(tickets: List<TicketEntity>)
 
     @Query("DELETE FROM tickets WHERE id = :id")
     suspend fun deleteTicket(id: String)
@@ -51,13 +45,10 @@ interface RepairDao {
     @Query("DELETE FROM handovers WHERE ticketId = :ticketId")
     suspend fun deleteHandover(ticketId: String)
 
-    @Insert
-    suspend fun insertHandovers(handovers: List<HandoverEntity>)
-
     @Query("SELECT * FROM catalog_devices ORDER BY name COLLATE NOCASE")
     fun observeCatalog(): Flow<List<CatalogDeviceEntity>>
 
-    @Query("SELECT MAX(fetchedAt) FROM catalog_devices")
+    @Query("SELECT MIN(fetchedAt) FROM catalog_devices")
     fun observeCatalogFetchedAt(): Flow<Long?>
 
     @Query(

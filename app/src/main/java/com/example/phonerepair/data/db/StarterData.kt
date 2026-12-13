@@ -1,6 +1,9 @@
 package com.example.phonerepair.data.db
 
+import androidx.room3.RoomDatabase
+import androidx.sqlite.SQLiteConnection
 import com.example.phonerepair.model.TicketStatus
+import javax.inject.Inject
 
 private val deviceNames = listOf(
     "Google Pixel 6 Pro",
@@ -25,7 +28,12 @@ fun starterTickets(): List<TicketEntity> {
     val statuses = TicketStatus.entries
     return List(48) { index ->
         val status = statuses[index % statuses.size]
-        val severity = (index % 5) + 1
+        val baseSeverity = (index % 5) + 1
+        val severity = if (status == TicketStatus.WAITING_PARTS && baseSeverity <= 2) {
+            baseSeverity + 2
+        } else {
+            baseSeverity
+        }
         val warranty = index % 4 == 0 && status != TicketStatus.REJECTED
         val diagnosticsDone = when (status) {
             TicketStatus.NEW -> false
@@ -61,9 +69,52 @@ fun starterTickets(): List<TicketEntity> {
     }
 }
 
-fun starterHandovers(tickets: List<TicketEntity>): List<HandoverEntity> {
-    val issuedAt = System.currentTimeMillis() - 86_400_000L
-    return tickets
+fun starterHandovers(tickets: List<TicketEntity>, issuedAt: Long): List<HandoverEntity> =
+    tickets
         .filter { it.status == TicketStatus.ISSUED.name }
         .map { ticket -> HandoverEntity(ticketId = ticket.id, issuedAt = issuedAt) }
+
+class StarterDataCallback @Inject constructor() : RoomDatabase.Callback() {
+    override suspend fun onCreate(connection: SQLiteConnection) {
+        val tickets = starterTickets()
+        connection.prepare(
+            """
+            INSERT INTO tickets (
+                id, ticketNumber, deviceName, catalogId, status, severity,
+                diagnosticsDone, partsInStock, clientApproved, isPaid, isWarranty,
+                estimateRub, clientPhone
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        ).use { statement ->
+            tickets.forEach { ticket ->
+                statement.bindText(1, ticket.id)
+                statement.bindText(2, ticket.ticketNumber)
+                statement.bindText(3, ticket.deviceName)
+                val catalogId = ticket.catalogId
+                if (catalogId == null) statement.bindNull(4) else statement.bindText(4, catalogId)
+                statement.bindText(5, ticket.status)
+                statement.bindLong(6, ticket.severity.toLong())
+                statement.bindBoolean(7, ticket.diagnosticsDone)
+                statement.bindBoolean(8, ticket.partsInStock)
+                statement.bindBoolean(9, ticket.clientApproved)
+                statement.bindBoolean(10, ticket.isPaid)
+                statement.bindBoolean(11, ticket.isWarranty)
+                statement.bindLong(12, ticket.estimateRub.toLong())
+                statement.bindText(13, ticket.clientPhone)
+                statement.step()
+                statement.reset()
+                statement.clearBindings()
+            }
+        }
+        val issuedAt = System.currentTimeMillis() - 86_400_000L
+        connection.prepare("INSERT INTO handovers (ticketId, issuedAt) VALUES (?, ?)").use { statement ->
+            starterHandovers(tickets, issuedAt).forEach { handover ->
+                statement.bindText(1, handover.ticketId)
+                statement.bindLong(2, handover.issuedAt)
+                statement.step()
+                statement.reset()
+                statement.clearBindings()
+            }
+        }
+    }
 }
