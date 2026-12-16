@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.phonerepair.data.NetworkTestMode
+import com.example.phonerepair.data.RefreshResult
 import com.example.phonerepair.data.RepairRepository
 import com.example.phonerepair.data.TestModeStore
 import com.example.phonerepair.data.TicketQuery
@@ -28,7 +29,7 @@ data class TicketListUiState(
     val catalog: List<CatalogDevice> = emptyList(),
     val catalogFetchedAt: Long? = null,
     val catalogRefreshing: Boolean = false,
-    val catalogError: Boolean = false,
+    val catalogProblem: RefreshResult? = null,
     val statusFilter: TicketStatus? = null,
     val warrantyOnly: Boolean = false,
     val sort: TicketSort = TicketSort.NUMBER,
@@ -132,9 +133,12 @@ class TicketListViewModel @Inject constructor(
     private fun refreshCatalog() {
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
-            uiState = uiState.copy(catalogRefreshing = true, catalogError = false)
-            val ok = repo.refreshCatalog()
-            uiState = uiState.copy(catalogRefreshing = false, catalogError = !ok)
+            uiState = uiState.copy(catalogRefreshing = true, catalogProblem = null)
+            val result = repo.refreshCatalog()
+            uiState = uiState.copy(
+                catalogRefreshing = false,
+                catalogProblem = if (result == RefreshResult.UPDATED) null else result
+            )
         }
     }
 

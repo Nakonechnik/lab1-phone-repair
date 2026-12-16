@@ -53,4 +53,46 @@ class MigrationTest {
             }
         }
     }
+
+    @Test
+    fun catalogAndTicketSurviveUpgradeToVersionThree() = runBlocking {
+        helper.createDatabase(2).use { connection ->
+            connection.execSQL(
+                """
+                INSERT INTO tickets (
+                    id, ticketNumber, deviceName, catalogId, status, severity,
+                    diagnosticsDone, partsInStock, clientApproved, isPaid, isWarranty,
+                    estimateRub, clientPhone
+                ) VALUES ('SC-2414', 'SC-2414', 'OnePlus 11', '1', 'NEW', 2, 0, 0, 0, 0, 0, 0, '')
+                """
+            )
+            connection.execSQL(
+                """
+                INSERT INTO catalog_devices (id, name, specs, fetchedAt)
+                VALUES ('1', 'Google Pixel 6 Pro', 'color: Cloudy White', 5000)
+                """
+            )
+        }
+
+        helper.runMigrationsAndValidate(3, listOf(MIGRATION_2_3)).use { connection ->
+            connection.prepare(
+                """
+                SELECT deviceName, clientPhone, CASE WHEN catalogId IS NULL THEN 1 ELSE 0 END
+                FROM tickets WHERE id = 'SC-2414'
+                """
+            ).use { statement ->
+                statement.step()
+                assertEquals("OnePlus 11", statement.getText(0))
+                assertEquals("", statement.getText(1))
+                assertEquals(1L, statement.getLong(2))
+            }
+            connection.prepare("SELECT specs, fetchedAt, listedAt FROM catalog_devices WHERE id = '1'")
+                .use { statement ->
+                    statement.step()
+                    assertEquals("color: Cloudy White", statement.getText(0))
+                    assertEquals(5000L, statement.getLong(1))
+                    assertEquals(5000L, statement.getLong(2))
+                }
+        }
+    }
 }

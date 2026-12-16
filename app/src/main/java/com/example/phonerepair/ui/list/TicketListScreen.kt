@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.phonerepair.data.NetworkTestMode
+import com.example.phonerepair.data.RefreshResult
 import com.example.phonerepair.data.TicketSort
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
@@ -152,7 +153,7 @@ fun TicketListScreen(
             catalog = state.catalog,
             catalogFetchedAt = state.catalogFetchedAt,
             catalogRefreshing = state.catalogRefreshing,
-            catalogError = state.catalogError,
+            catalogProblem = state.catalogProblem,
             onRetryCatalog = onRefreshCatalog,
             onConfirm = { name, catalogId ->
                 onAdd(name, catalogId)
@@ -169,7 +170,7 @@ private fun CatalogBanner(state: TicketListUiState, onRefresh: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (state.catalogError) Color(0xFFFFF4E5) else Color.White
+            containerColor = if (state.catalogProblem != null) Color(0xFFFFF4E5) else Color.White
         )
     ) {
         Column(
@@ -186,9 +187,9 @@ private fun CatalogBanner(state: TicketListUiState, onRefresh: () -> Unit) {
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium
             )
-            if (state.catalogError) {
+            if (state.catalogProblem != null) {
                 Text(
-                    text = "Не удалось обновить каталог с сервера.",
+                    text = state.catalogProblem.catalogMessage(),
                     color = DangerRed,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -203,11 +204,16 @@ private fun CatalogBanner(state: TicketListUiState, onRefresh: () -> Unit) {
                 }
             } else {
                 TextButton(onClick = onRefresh) {
-                    Text(if (state.catalogError) "Повторить" else "Обновить каталог")
+                    Text(if (state.catalogProblem != null) "Повторить" else "Обновить каталог")
                 }
             }
         }
     }
+}
+
+private fun RefreshResult.catalogMessage(): String = when (this) {
+    RefreshResult.SAVE_FAILED -> "Сервер ответил, но сохранить каталог на устройстве не удалось."
+    else -> "Не удалось получить каталог: сервер недоступен."
 }
 
 @Composable

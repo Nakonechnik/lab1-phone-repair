@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.phonerepair.data.RefreshResult
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
 import com.example.phonerepair.ui.DeviceNameDialog
@@ -369,6 +370,18 @@ private fun readyAfterDiagnosticsMessage(ticket: RepairTicket): String {
 
 private val PrimaryBlueBanner = Color(0xFF1D4ED8)
 
+private fun RefreshResult.savedCopyMessage(): String = when (this) {
+    RefreshResult.SAVE_FAILED ->
+        "Сервер ответил, но сохранить характеристики на устройстве не удалось. Показана прошлая копия."
+    else -> "Сервер недоступен, показана сохранённая копия."
+}
+
+private fun RefreshResult.missingCopyMessage(): String = when (this) {
+    RefreshResult.SAVE_FAILED ->
+        "Сервер ответил, но сохранить характеристики на устройстве не удалось."
+    else -> "Не удалось загрузить данные поставщика, сохранённой копии ещё нет."
+}
+
 @Composable
 private fun HandoverCard(issuedAt: Long) {
     Card(
@@ -432,9 +445,9 @@ private fun SupplierInfoCard(
                         text = "Последнее обновление: ${formatFetchedAt(state.fetchedAt)}. Данные поставщика могут быть устаревшими.",
                         color = TextSecondary
                     )
-                    if (state.refreshFailed) {
+                    if (state.problem != null) {
                         Text(
-                            text = "Сервер недоступен, показана сохранённая копия.",
+                            text = state.problem.savedCopyMessage(),
                             color = DangerRed
                         )
                     }
@@ -461,8 +474,8 @@ private fun SupplierInfoCard(
                         color = TextSecondary
                     )
                 }
-                SupplierInfoUiState.Error -> {
-                    Text(text = "Не удалось загрузить данные поставщика, сохранённой копии ещё нет.")
+                is SupplierInfoUiState.Error -> {
+                    Text(text = state.result.missingCopyMessage())
                     Button(onClick = onRefresh) {
                         Text("Повторить")
                     }

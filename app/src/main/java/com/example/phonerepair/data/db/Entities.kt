@@ -49,5 +49,6 @@ data class CatalogDeviceEntity(
     @PrimaryKey val id: String,
     val name: String,
     val specs: String,
-    val fetchedAt: Long
+    val fetchedAt: Long,
+    @ColumnInfo(defaultValue = "0") val listedAt: Long = 0
 )

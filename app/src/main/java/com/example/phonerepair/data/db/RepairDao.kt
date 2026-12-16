@@ -45,10 +45,20 @@ interface RepairDao {
     @Query("DELETE FROM handovers WHERE ticketId = :ticketId")
     suspend fun deleteHandover(ticketId: String)
 
-    @Query("SELECT * FROM catalog_devices ORDER BY name COLLATE NOCASE")
+    @Query("SELECT * FROM catalog_devices WHERE id = :id")
+    suspend fun catalogDevice(id: String): CatalogDeviceEntity?
+
+    @Query(
+        """
+        SELECT * FROM catalog_devices
+        WHERE listedAt > 0
+          AND listedAt = (SELECT MAX(listedAt) FROM catalog_devices)
+        ORDER BY name COLLATE NOCASE, id ASC
+        """
+    )
     fun observeCatalog(): Flow<List<CatalogDeviceEntity>>
 
-    @Query("SELECT MIN(fetchedAt) FROM catalog_devices")
+    @Query("SELECT MAX(listedAt) FROM catalog_devices WHERE listedAt > 0")
     fun observeCatalogFetchedAt(): Flow<Long?>
 
     @Query(
@@ -60,11 +70,22 @@ interface RepairDao {
     )
     fun observeDeviceForTicket(ticketId: String): Flow<CatalogDeviceEntity?>
 
-    @Query("DELETE FROM catalog_devices")
-    suspend fun deleteCatalog()
+    @Query(
+        """
+        DELETE FROM catalog_devices
+        WHERE id NOT IN (:listedIds)
+          AND id NOT IN (SELECT catalogId FROM tickets WHERE catalogId IS NOT NULL)
+        """
+    )
+    suspend fun deleteCatalogDevicesExcept(listedIds: List<String>)
 
-    @Insert
-    suspend fun insertCatalog(devices: List<CatalogDeviceEntity>)
+    @Query(
+        """
+        DELETE FROM catalog_devices
+        WHERE id NOT IN (SELECT catalogId FROM tickets WHERE catalogId IS NOT NULL)
+        """
+    )
+    suspend fun deleteUnreferencedCatalogDevices()
 
     @Upsert
     suspend fun upsertCatalogDevice(device: CatalogDeviceEntity)

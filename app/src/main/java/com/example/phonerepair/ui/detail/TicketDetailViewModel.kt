@@ -21,13 +21,14 @@ import kotlinx.coroutines.launch
 sealed interface SupplierInfoUiState {
     data object Loading : SupplierInfoUiState
     data object MissingLink : SupplierInfoUiState
-    data object Error : SupplierInfoUiState
     data class Content(
         val details: DeviceDetails,
         val fetchedAt: Long,
         val refreshing: Boolean,
-        val refreshFailed: Boolean
+        val problem: RefreshResult?
     ) : SupplierInfoUiState
+
+    data class Error(val result: RefreshResult) : SupplierInfoUiState
 }
 
 data class TicketDetailUiState(
@@ -47,7 +48,7 @@ class TicketDetailViewModel @AssistedInject constructor(
 
     private var cachedDevice: CachedDevice? = null
     private var supplierRefreshing = false
-    private var supplierFailed = false
+    private var supplierProblem: RefreshResult? = null
     private var refreshJob: Job? = null
 
     @AssistedFactory
@@ -98,11 +99,14 @@ class TicketDetailViewModel @AssistedInject constructor(
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
             supplierRefreshing = true
-            supplierFailed = false
+            supplierProblem = null
             publishSupplier()
             val result = repo.refreshDevice(ticketId)
             supplierRefreshing = false
-            supplierFailed = result == RefreshResult.FAILED
+            supplierProblem = when (result) {
+                RefreshResult.SERVER_UNAVAILABLE, RefreshResult.SAVE_FAILED -> result
+                else -> null
+            }
             publishSupplier()
         }
     }
@@ -110,6 +114,7 @@ class TicketDetailViewModel @AssistedInject constructor(
     private fun publishSupplier() {
         val ticket = uiState.ticket
         val cached = cachedDevice
+        val problem = supplierProblem
         val state = when {
             ticket == null -> SupplierInfoUiState.Loading
             ticket.catalogId == null -> SupplierInfoUiState.MissingLink
@@ -117,9 +122,9 @@ class TicketDetailViewModel @AssistedInject constructor(
                 details = DeviceDetails(title = cached.name, specs = cached.specs),
                 fetchedAt = cached.fetchedAt,
                 refreshing = supplierRefreshing,
-                refreshFailed = supplierFailed
+                problem = problem
             )
-            supplierFailed -> SupplierInfoUiState.Error
+            problem != null -> SupplierInfoUiState.Error(problem)
             else -> SupplierInfoUiState.Loading
         }
         uiState = uiState.copy(supplierInfo = state)

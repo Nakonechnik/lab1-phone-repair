@@ -56,6 +56,19 @@ class StarterDataTest {
     }
 
     @Test
+    fun catalogLinkUsesTheSameDeviceName() {
+        val onePlus = tickets.first { it.id == "SC-2414" }
+        assertEquals("OnePlus 11", onePlus.deviceName)
+        assertEquals(null, onePlus.catalogId)
+        tickets.forEach { ticket ->
+            val linkedName = supplierIdByName.entries.firstOrNull { it.value == ticket.catalogId }?.key
+            if (ticket.catalogId != null) assertEquals(ticket.id, linkedName, ticket.deviceName)
+        }
+        assertEquals("1", tickets.first { it.deviceName == "Google Pixel 6 Pro" }.catalogId)
+        assertEquals(null, tickets.first { it.deviceName == "Apple iPad Air" }.catalogId)
+    }
+
+    @Test
     fun everyIssuedTicketHasHandover() {
         val issued = tickets.filter { it.status == TicketStatus.ISSUED.name }.map { it.id }.toSet()
         val handovers = starterHandovers(tickets, issuedAt = 0L).map { it.ticketId }.toSet()

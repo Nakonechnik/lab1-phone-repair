@@ -18,12 +18,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
+import com.example.phonerepair.data.RefreshResult
 import com.example.phonerepair.model.CatalogDevice
 import com.example.phonerepair.ui.theme.TextSecondary
 
@@ -32,12 +34,12 @@ fun CreateTicketDialog(
     catalog: List<CatalogDevice>,
     catalogFetchedAt: Long?,
     catalogRefreshing: Boolean,
-    catalogError: Boolean,
+    catalogProblem: RefreshResult?,
     onRetryCatalog: () -> Unit,
     onConfirm: (deviceName: String, catalogId: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var manualName by remember { mutableStateOf("") }
+    var manualName by rememberSaveable { mutableStateOf("") }
     val canCreateManual = manualName.trim().isNotEmpty()
 
     AlertDialog(
@@ -60,7 +62,7 @@ fun CreateTicketDialog(
                 CatalogStatus(
                     fetchedAt = catalogFetchedAt,
                     refreshing = catalogRefreshing,
-                    error = catalogError,
+                    problem = catalogProblem,
                     onRetry = onRetryCatalog
                 )
                 if (catalog.isNotEmpty()) {
@@ -74,14 +76,21 @@ fun CreateTicketDialog(
                             .heightIn(max = 220.dp)
                     ) {
                         items(catalog, key = { it.id }) { device ->
-                            Text(
-                                text = device.name,
-                                fontWeight = FontWeight.Medium,
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onConfirm(device.name, device.id) }
                                     .padding(vertical = 10.dp)
-                            )
+                            ) {
+                                Text(text = device.name, fontWeight = FontWeight.Medium)
+                                if (device.specs.isNotBlank()) {
+                                    Text(
+                                        text = device.specs,
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
                             HorizontalDivider()
                         }
                     }
@@ -108,7 +117,7 @@ fun CreateTicketDialog(
 private fun CatalogStatus(
     fetchedAt: Long?,
     refreshing: Boolean,
-    error: Boolean,
+    problem: RefreshResult?,
     onRetry: () -> Unit
 ) {
     when {
@@ -123,21 +132,22 @@ private fun CatalogStatus(
         }
         fetchedAt != null -> {
             Text(
-                text = "Каталог обновлён ${formatFetchedAt(fetchedAt)}. Без сети показана сохранённая копия, она может устареть.",
+                text = "Список каталога обновлён ${formatFetchedAt(fetchedAt)}. Без сети показана сохранённая копия, она может устареть.",
                 color = TextSecondary
             )
-            if (error) {
-                Text("Сейчас сервер недоступен. Можно повторить загрузку.")
-                TextButton(onClick = onRetry) {
-                    Text("Повторить загрузку каталога")
-                }
-            }
         }
-        error -> {
-            Text("Каталог ещё не сохранён на устройстве, а сервер недоступен. Создайте заявку вручную или повторите загрузку.")
-            TextButton(onClick = onRetry) {
-                Text("Повторить загрузку каталога")
+        problem == null -> Unit
+    }
+    if (problem != null) {
+        Text(
+            text = when (problem) {
+                RefreshResult.SAVE_FAILED ->
+                    "Сервер ответил, но сохранить каталог на устройстве не удалось."
+                else -> "Сервер недоступен. Создайте заявку вручную или повторите загрузку."
             }
+        )
+        TextButton(onClick = onRetry) {
+            Text("Повторить загрузку каталога")
         }
     }
 }

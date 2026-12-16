@@ -45,7 +45,8 @@ data class CachedDevice(
 enum class RefreshResult {
     UPDATED,
     NO_LINK,
-    FAILED
+    SERVER_UNAVAILABLE,
+    SAVE_FAILED
 }
 
 @Singleton
@@ -75,7 +76,7 @@ class RepairRepository @Inject constructor(
 
     fun observeCatalog(): Flow<List<CatalogDevice>> =
         dao.observeCatalog().map { devices ->
-            devices.map { CatalogDevice(id = it.id, name = it.name) }
+            devices.map { CatalogDevice(id = it.id, name = it.name, specs = it.specs) }
         }
 
     fun observeCatalogFetchedAt(): Flow<Long?> = dao.observeCatalogFetchedAt()
@@ -227,46 +228,65 @@ class RepairRepository @Inject constructor(
         }
     }
 
-    suspend fun refreshCatalog(): Boolean = try {
-        val remote = retryIO { api.devices() }
-        val fetchedAt = System.currentTimeMillis()
-        db.withWriteTransaction {
-            dao.deleteCatalog()
-            dao.insertCatalog(
-                remote.map { dto ->
-                    CatalogDeviceEntity(
-                        id = dto.id,
-                        name = dto.name,
-                        specs = dto.toSpecs(),
-                        fetchedAt = fetchedAt
+    suspend fun refreshCatalog(): RefreshResult {
+        val remote = try {
+            retryIO { api.devices() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return RefreshResult.SERVER_UNAVAILABLE
+        }
+        return try {
+            val listedAt = System.currentTimeMillis()
+            db.withWriteTransaction {
+                remote.forEach { dto ->
+                    dao.upsertCatalogDevice(
+                        CatalogDeviceEntity(
+                            id = dto.id,
+                            name = dto.name,
+                            specs = dto.toSpecs(),
+                            fetchedAt = listedAt,
+                            listedAt = listedAt
+                        )
                     )
                 }
-            )
+                val ids = remote.map { it.id }
+                if (ids.isEmpty()) dao.deleteUnreferencedCatalogDevices()
+                else dao.deleteCatalogDevicesExcept(ids)
+            }
+            RefreshResult.UPDATED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            RefreshResult.SAVE_FAILED
         }
-        true
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        false
     }
 
     suspend fun refreshDevice(ticketId: String): RefreshResult {
         val catalogId = dao.ticket(ticketId)?.catalogId ?: return RefreshResult.NO_LINK
+        val dto = try {
+            retryIO { api.device(catalogId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return RefreshResult.SERVER_UNAVAILABLE
+        }
         return try {
-            val dto = retryIO { api.device(catalogId) }
+            val listedAt = dao.catalogDevice(dto.id)?.listedAt ?: 0L
             dao.upsertCatalogDevice(
                 CatalogDeviceEntity(
                     id = dto.id,
                     name = dto.name,
                     specs = dto.toSpecs(),
-                    fetchedAt = System.currentTimeMillis()
+                    fetchedAt = System.currentTimeMillis(),
+                    listedAt = listedAt
                 )
             )
             RefreshResult.UPDATED
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            RefreshResult.FAILED
+            RefreshResult.SAVE_FAILED
         }
     }
 

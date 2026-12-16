@@ -5,6 +5,19 @@ import androidx.sqlite.SQLiteConnection
 import com.example.phonerepair.model.TicketStatus
 import javax.inject.Inject
 
+internal val supplierIdByName = mapOf(
+    "Google Pixel 6 Pro" to "1",
+    "Apple iPhone 12 Mini" to "2",
+    "Apple iPhone 12 Pro Max" to "3",
+    "Apple iPhone 11" to "4",
+    "Samsung Galaxy Z Fold2" to "5",
+    "Apple AirPods" to "6",
+    "Apple MacBook Pro 16" to "7",
+    "Apple Watch Series 8" to "8"
+)
+
+internal fun supplierCatalogId(deviceName: String): String? = supplierIdByName[deviceName]
+
 private val deviceNames = listOf(
     "Google Pixel 6 Pro",
     "Apple iPhone 12 Mini",
@@ -55,7 +68,7 @@ fun starterTickets(): List<TicketEntity> {
             id = "SC-${2401 + index}",
             ticketNumber = "SC-${2401 + index}",
             deviceName = deviceName,
-            catalogId = if (index % 6 == 5) null else ((index % 13) + 1).toString(),
+            catalogId = supplierCatalogId(deviceName),
             status = status.name,
             severity = severity,
             diagnosticsDone = diagnosticsDone,
