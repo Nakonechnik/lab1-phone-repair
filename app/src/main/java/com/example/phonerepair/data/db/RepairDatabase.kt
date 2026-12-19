@@ -8,7 +8,7 @@ import androidx.sqlite.execSQL
 
 @Database(
     entities = [TicketEntity::class, HandoverEntity::class, CatalogDeviceEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class RepairDatabase : RoomDatabase() {
@@ -28,7 +28,9 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         connection.execSQL(
             "ALTER TABLE catalog_devices ADD COLUMN listedAt INTEGER NOT NULL DEFAULT 0"
         )
-        connection.execSQL("UPDATE catalog_devices SET listedAt = fetchedAt")
+        connection.execSQL(
+            "UPDATE catalog_devices SET listedAt = COALESCE((SELECT MAX(fetchedAt) FROM catalog_devices), 0)"
+        )
         supplierIdByName.forEach { (name, id) ->
             connection.execSQL(
                 "UPDATE tickets SET catalogId = NULL WHERE catalogId = '$id' AND deviceName != '$name'"
@@ -39,5 +41,13 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
                 "UPDATE tickets SET catalogId = '$id' WHERE deviceName = '$name'"
             )
         }
+    }
+}
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "UPDATE catalog_devices SET listedAt = COALESCE((SELECT MAX(listedAt) FROM catalog_devices), 0)"
+        )
     }
 }

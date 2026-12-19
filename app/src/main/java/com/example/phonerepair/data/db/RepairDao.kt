@@ -70,6 +70,12 @@ interface RepairDao {
     )
     fun observeDeviceForTicket(ticketId: String): Flow<CatalogDeviceEntity?>
 
+    @Query("UPDATE catalog_devices SET listedAt = 0 WHERE id NOT IN (:listedIds)")
+    suspend fun unlistCatalogDevicesExcept(listedIds: List<String>)
+
+    @Query("UPDATE catalog_devices SET listedAt = 0")
+    suspend fun unlistAllCatalogDevices()
+
     @Query(
         """
         DELETE FROM catalog_devices

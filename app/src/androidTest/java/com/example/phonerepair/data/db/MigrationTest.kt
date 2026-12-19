@@ -72,6 +72,12 @@ class MigrationTest {
                 VALUES ('1', 'Google Pixel 6 Pro', 'color: Cloudy White', 5000)
                 """
             )
+            connection.execSQL(
+                """
+                INSERT INTO catalog_devices (id, name, specs, fetchedAt)
+                VALUES ('13', 'Apple iPad Air', 'Capacity: 256 GB', 9000)
+                """
+            )
         }
 
         helper.runMigrationsAndValidate(3, listOf(MIGRATION_2_3)).use { connection ->
@@ -91,7 +97,43 @@ class MigrationTest {
                     statement.step()
                     assertEquals("color: Cloudy White", statement.getText(0))
                     assertEquals(5000L, statement.getLong(1))
-                    assertEquals(5000L, statement.getLong(2))
+                    assertEquals(9000L, statement.getLong(2))
+                }
+            connection.prepare("SELECT listedAt FROM catalog_devices WHERE id = '13'")
+                .use { statement ->
+                    statement.step()
+                    assertEquals(9000L, statement.getLong(0))
+                }
+        }
+    }
+
+    @Test
+    fun savedCatalogStaysVisibleAfterUpgradeToVersionFour() = runBlocking {
+        helper.createDatabase(3).use { connection ->
+            connection.execSQL(
+                """
+                INSERT INTO catalog_devices (id, name, specs, fetchedAt, listedAt)
+                VALUES ('1', 'Google Pixel 6 Pro', 'color: Cloudy White', 5000, 5000)
+                """
+            )
+            connection.execSQL(
+                """
+                INSERT INTO catalog_devices (id, name, specs, fetchedAt, listedAt)
+                VALUES ('13', 'Apple iPad Air', 'Capacity: 256 GB', 9000, 9000)
+                """
+            )
+        }
+
+        helper.runMigrationsAndValidate(4, listOf(MIGRATION_3_4)).use { connection ->
+            connection.prepare("SELECT COUNT(*) FROM catalog_devices WHERE listedAt = 9000")
+                .use { statement ->
+                    statement.step()
+                    assertEquals(2L, statement.getLong(0))
+                }
+            connection.prepare("SELECT specs FROM catalog_devices WHERE id = '13'")
+                .use { statement ->
+                    statement.step()
+                    assertEquals("Capacity: 256 GB", statement.getText(0))
                 }
         }
     }

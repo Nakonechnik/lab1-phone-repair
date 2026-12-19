@@ -251,8 +251,13 @@ class RepairRepository @Inject constructor(
                     )
                 }
                 val ids = remote.map { it.id }
-                if (ids.isEmpty()) dao.deleteUnreferencedCatalogDevices()
-                else dao.deleteCatalogDevicesExcept(ids)
+                if (ids.isEmpty()) {
+                    dao.unlistAllCatalogDevices()
+                    dao.deleteUnreferencedCatalogDevices()
+                } else {
+                    dao.unlistCatalogDevicesExcept(ids)
+                    dao.deleteCatalogDevicesExcept(ids)
+                }
             }
             RefreshResult.UPDATED
         } catch (e: CancellationException) {
