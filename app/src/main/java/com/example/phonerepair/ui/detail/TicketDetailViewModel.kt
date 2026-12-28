@@ -10,12 +10,15 @@ import com.example.phonerepair.data.HandoverAct
 import com.example.phonerepair.data.RefreshResult
 import com.example.phonerepair.data.RepairRepository
 import com.example.phonerepair.model.DeviceDetails
+import com.example.phonerepair.model.RepairSummary
 import com.example.phonerepair.model.RepairTicket
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 sealed interface SupplierInfoUiState {
@@ -34,6 +37,7 @@ sealed interface SupplierInfoUiState {
 data class TicketDetailUiState(
     val ticket: RepairTicket? = null,
     val loaded: Boolean = false,
+    val summary: RepairSummary = RepairSummary(),
     val handover: HandoverAct? = null,
     val supplierInfo: SupplierInfoUiState = SupplierInfoUiState.Loading
 )
@@ -45,6 +49,9 @@ class TicketDetailViewModel @AssistedInject constructor(
 ) : ViewModel() {
     var uiState by mutableStateOf(TicketDetailUiState())
         private set
+
+    private val notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages = notices.asSharedFlow()
 
     private var cachedDevice: CachedDevice? = null
     private var supplierRefreshing = false
@@ -64,6 +71,11 @@ class TicketDetailViewModel @AssistedInject constructor(
             }
         }
         viewModelScope.launch {
+            repo.observeSummary().collect { summary ->
+                uiState = uiState.copy(summary = summary)
+            }
+        }
+        viewModelScope.launch {
             repo.observeHandover(ticketId).collect { handover ->
                 uiState = uiState.copy(handover = handover)
             }
@@ -79,21 +91,21 @@ class TicketDetailViewModel @AssistedInject constructor(
 
     fun onRefreshSupplierInfo() = refreshSupplier()
 
-    fun startDiagnostics() = launch { repo.startDiagnostics(ticketId) }
-    fun finishDiagnostics() = launch { repo.finishDiagnostics(ticketId) }
-    fun markPartsArrived() = launch { repo.markPartsArrived(ticketId) }
-    fun approveByClient() = launch { repo.approveByClient(ticketId) }
-    fun pay() = launch { repo.pay(ticketId) }
-    fun toggleWarranty() = launch { repo.toggleWarranty(ticketId) }
-    fun increaseSeverity() = launch { repo.increaseSeverity(ticketId) }
-    fun decreaseSeverity() = launch { repo.decreaseSeverity(ticketId) }
-    fun startRepair() = launch { repo.startRepair(ticketId) }
-    fun completeRepair() = launch { repo.completeRepair(ticketId) }
-    fun issueToClient() = launch { repo.issueToClient(ticketId) }
-    fun reject() = launch { repo.reject(ticketId) }
-    fun reset() = launch { repo.reset(ticketId) }
-    fun renameDevice(deviceName: String) = launch { repo.renameDevice(ticketId, deviceName) }
-    fun updatePhone(phone: String) = launch { repo.updatePhone(ticketId, phone) }
+    fun startDiagnostics() = act("Диагностика начата") { repo.startDiagnostics(ticketId) }
+    fun finishDiagnostics() = act("Диагностика завершена") { repo.finishDiagnostics(ticketId) }
+    fun markPartsArrived() = act("Запчасти отмечены") { repo.markPartsArrived(ticketId) }
+    fun approveByClient() = act("Клиент согласовал смету") { repo.approveByClient(ticketId) }
+    fun pay() = act("Оплата сохранена") { repo.pay(ticketId) }
+    fun toggleWarranty() = act("Гарантия изменена") { repo.toggleWarranty(ticketId) }
+    fun increaseSeverity() = act("Сложность изменена") { repo.increaseSeverity(ticketId) }
+    fun decreaseSeverity() = act("Сложность изменена") { repo.decreaseSeverity(ticketId) }
+    fun startRepair() = act("Ремонт начат") { repo.startRepair(ticketId) }
+    fun completeRepair() = act("Ремонт завершён") { repo.completeRepair(ticketId) }
+    fun issueToClient() = act("Устройство выдано") { repo.issueToClient(ticketId) }
+    fun reject() = act("Заявка отклонена") { repo.reject(ticketId) }
+    fun reset() = act("Заявка сброшена") { repo.reset(ticketId) }
+    fun renameDevice(deviceName: String) = act("Название сохранено") { repo.renameDevice(ticketId, deviceName) }
+    fun updatePhone(phone: String) = act("Телефон сохранён") { repo.updatePhone(ticketId, phone) }
 
     private fun refreshSupplier() {
         if (refreshJob?.isActive == true) return
@@ -130,7 +142,10 @@ class TicketDetailViewModel @AssistedInject constructor(
         uiState = uiState.copy(supplierInfo = state)
     }
 
-    private fun launch(block: suspend () -> Unit) {
-        viewModelScope.launch { block() }
+    private fun act(message: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            block()
+            notices.tryEmit(message)
+        }
     }
 }

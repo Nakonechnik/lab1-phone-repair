@@ -1,5 +1,11 @@
 package com.example.phonerepair.model
 
+data class RepairSummary(
+    val activeCount: Int = 0,
+    val readyCount: Int = 0,
+    val activeEstimateRub: Int = 0
+)
+
 enum class TicketStatus {
     NEW,
     DIAGNOSING,

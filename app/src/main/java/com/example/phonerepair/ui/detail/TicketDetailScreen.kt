@@ -3,6 +3,7 @@ package com.example.phonerepair.ui.detail
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,10 +29,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +49,9 @@ import com.example.phonerepair.data.RefreshResult
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
 import com.example.phonerepair.ui.DeviceNameDialog
+import com.example.phonerepair.ui.RepairSummaryCard
 import com.example.phonerepair.ui.formatFetchedAt
+import kotlinx.coroutines.flow.Flow
 import com.example.phonerepair.ui.theme.DangerRed
 import com.example.phonerepair.ui.theme.MutedGray
 import com.example.phonerepair.ui.theme.ReadyGreen
@@ -71,12 +78,44 @@ fun TicketDetailScreen(
     onIssueToClient: () -> Unit,
     onReject: () -> Unit,
     onReset: () -> Unit,
+    messages: Flow<String>,
     modifier: Modifier = Modifier
+) {
+    val snackbars = remember { SnackbarHostState() }
+    LaunchedEffect(messages) {
+        messages.collect { text -> snackbars.showSnackbar(text) }
+    }
+    Box(modifier = modifier.fillMaxSize()) {
+        DetailContent(state = state, onBack = onBack, onRenameDevice = onRenameDevice, onUpdatePhone = onUpdatePhone, onRefreshSupplierInfo = onRefreshSupplierInfo, onStartDiagnostics = onStartDiagnostics, onFinishDiagnostics = onFinishDiagnostics, onMarkPartsArrived = onMarkPartsArrived, onApproveByClient = onApproveByClient, onPay = onPay, onToggleWarranty = onToggleWarranty, onIncreaseSeverity = onIncreaseSeverity, onDecreaseSeverity = onDecreaseSeverity, onStartRepair = onStartRepair, onCompleteRepair = onCompleteRepair, onIssueToClient = onIssueToClient, onReject = onReject, onReset = onReset)
+        SnackbarHost(hostState = snackbars, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp))
+    }
+}
+
+@Composable
+private fun DetailContent(
+    state: TicketDetailUiState,
+    onBack: () -> Unit,
+    onRenameDevice: (String) -> Unit,
+    onUpdatePhone: (String) -> Unit,
+    onRefreshSupplierInfo: () -> Unit,
+    onStartDiagnostics: () -> Unit,
+    onFinishDiagnostics: () -> Unit,
+    onMarkPartsArrived: () -> Unit,
+    onApproveByClient: () -> Unit,
+    onPay: () -> Unit,
+    onToggleWarranty: () -> Unit,
+    onIncreaseSeverity: () -> Unit,
+    onDecreaseSeverity: () -> Unit,
+    onStartRepair: () -> Unit,
+    onCompleteRepair: () -> Unit,
+    onIssueToClient: () -> Unit,
+    onReject: () -> Unit,
+    onReset: () -> Unit
 ) {
     val ticket = state.ticket
     if (!state.loaded) {
         Column(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -87,14 +126,19 @@ fun TicketDetailScreen(
     }
     if (ticket == null) {
         Column(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            RepairSummaryCard(summary = state.summary)
             Text(
-                text = "Заявка не найдена",
+                text = "Этой заявки больше нет",
                 style = MaterialTheme.typography.headlineSmall
+            )
+            Text(
+                text = "Её изменили или удалили. Вернитесь к списку.",
+                color = TextSecondary
             )
             OutlinedButton(onClick = onBack) {
                 Text("Назад к списку")
@@ -108,7 +152,7 @@ fun TicketDetailScreen(
     var phoneDraft by rememberSaveable(ticket.clientPhone) { mutableStateOf(ticket.clientPhone) }
 
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(screenBg)
             .verticalScroll(rememberScrollState())
@@ -136,6 +180,8 @@ fun TicketDetailScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        RepairSummaryCard(summary = state.summary)
+        Spacer(modifier = Modifier.height(12.dp))
         StatusBanner(ticket)
         Spacer(modifier = Modifier.height(12.dp))
         TicketInfoCard(

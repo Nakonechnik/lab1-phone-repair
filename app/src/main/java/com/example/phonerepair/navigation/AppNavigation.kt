@@ -50,7 +50,11 @@ fun AppNavigation(modifier: Modifier = Modifier) {
                     onWarrantyOnly = viewModel::onWarrantyOnly,
                     onResetFilters = viewModel::onResetFilters,
                     onSort = viewModel::onSort,
-                    onTestMode = viewModel::onTestMode
+                    onSearch = viewModel::onSearch,
+                    onTestMode = viewModel::onTestMode,
+                    onListVisible = viewModel::onListVisible,
+                    onListHidden = viewModel::onListHidden,
+                    messages = viewModel.messages
                 )
             }
             entry<TicketDetailKey> { key ->
@@ -80,7 +84,8 @@ fun AppNavigation(modifier: Modifier = Modifier) {
                     onCompleteRepair = viewModel::completeRepair,
                     onIssueToClient = viewModel::issueToClient,
                     onReject = viewModel::reject,
-                    onReset = viewModel::reset
+                    onReset = viewModel::reset,
+                    messages = viewModel.messages
                 )
             }
         }

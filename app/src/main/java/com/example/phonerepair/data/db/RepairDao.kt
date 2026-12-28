@@ -1,5 +1,6 @@
 package com.example.phonerepair.data.db
 
+import com.example.phonerepair.model.RepairSummary
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
@@ -13,13 +14,35 @@ interface RepairDao {
         SELECT * FROM tickets
         WHERE (:status IS NULL OR status = :status)
           AND (:warrantyOnly = 0 OR isWarranty = 1)
+          AND (
+            :search = ''
+            OR deviceName LIKE :search ESCAPE '\'
+            OR ticketNumber LIKE :search ESCAPE '\'
+            OR clientPhone LIKE :search ESCAPE '\'
+          )
         ORDER BY
           CASE WHEN :sortKey = 'severity' THEN severity END DESC,
           CASE WHEN :sortKey = 'estimate' THEN estimateRub END DESC,
           ticketNumber ASC
         """
     )
-    fun observeTickets(status: String?, warrantyOnly: Int, sortKey: String): Flow<List<TicketEntity>>
+    fun observeTickets(
+        status: String?,
+        warrantyOnly: Int,
+        sortKey: String,
+        search: String
+    ): Flow<List<TicketEntity>>
+
+    @Query(
+        """
+        SELECT
+          COALESCE(SUM(CASE WHEN status NOT IN ('ISSUED', 'REJECTED') THEN 1 ELSE 0 END), 0) AS activeCount,
+          COALESCE(SUM(CASE WHEN status = 'READY' THEN 1 ELSE 0 END), 0) AS readyCount,
+          COALESCE(SUM(CASE WHEN status NOT IN ('ISSUED', 'REJECTED') THEN estimateRub ELSE 0 END), 0) AS activeEstimateRub
+        FROM tickets
+        """
+    )
+    fun observeSummary(): Flow<RepairSummary>
 
     @Query("SELECT * FROM tickets WHERE id = :id")
     suspend fun ticket(id: String): TicketEntity?

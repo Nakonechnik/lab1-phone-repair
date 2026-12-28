@@ -32,13 +32,22 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,7 +59,9 @@ import com.example.phonerepair.data.TicketSort
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
 import com.example.phonerepair.ui.CreateTicketDialog
-import com.example.phonerepair.ui.formatFetchedAt
+import com.example.phonerepair.ui.RepairSummaryCard
+import com.example.phonerepair.ui.formatRelativeTime
+import kotlinx.coroutines.flow.Flow
 import com.example.phonerepair.ui.theme.DangerRed
 import com.example.phonerepair.ui.theme.MutedGray
 import com.example.phonerepair.ui.theme.PrimaryBlue
@@ -69,10 +80,37 @@ fun TicketListScreen(
     onWarrantyOnly: (Boolean) -> Unit,
     onResetFilters: () -> Unit,
     onSort: (TicketSort) -> Unit,
+    onSearch: (String) -> Unit,
     onTestMode: (NetworkTestMode) -> Unit,
+    onListVisible: () -> Unit,
+    onListHidden: () -> Unit,
+    messages: Flow<String>,
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    val snackbars = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> onListVisible()
+                Lifecycle.Event.ON_STOP -> onListHidden()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            onListVisible()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            onListHidden()
+        }
+    }
+    LaunchedEffect(messages) {
+        messages.collect { text -> snackbars.showSnackbar(text) }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -92,7 +130,17 @@ fun TicketListScreen(
                     color = TextSecondary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+                RepairSummaryCard(summary = state.summary)
+                Spacer(modifier = Modifier.height(8.dp))
                 CatalogBanner(state = state, onRefresh = onRefreshCatalog)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = state.search,
+                    onValueChange = onSearch,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Поиск по номеру, названию или телефону") }
+                )
                 if (state.testModeAvailable) {
                     Spacer(modifier = Modifier.height(8.dp))
                     TestModePanel(state = state, onTestMode = onTestMode)
@@ -121,7 +169,11 @@ fun TicketListScreen(
             } else if (state.tickets.isEmpty()) {
                 item {
                     Text(
-                        text = "По этому фильтру заявок нет.",
+                        text = if (state.search.isBlank()) {
+                        "По этому фильтру заявок нет."
+                    } else {
+                        "Ничего не найдено."
+                    },
                         color = TextSecondary,
                         modifier = Modifier.padding(vertical = 24.dp)
                     )
@@ -146,6 +198,12 @@ fun TicketListScreen(
         ) {
             Icon(imageVector = Icons.Default.Add, contentDescription = "Добавить заявку")
         }
+        SnackbarHost(
+            hostState = snackbars,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 72.dp)
+        )
     }
 
     if (showAddDialog) {
@@ -180,16 +238,16 @@ private fun CatalogBanner(state: TicketListUiState, onRefresh: () -> Unit) {
             Text(text = "Каталог поставщика", fontWeight = FontWeight.SemiBold)
             Text(
                 text = if (fetchedAt != null) {
-                    "Последнее обновление: ${formatFetchedAt(fetchedAt)}. Без сети показывается эта копия, данные могут быть устаревшими."
+                    "С сервера: ${formatRelativeTime(fetchedAt, state.now)}. Данные могут быть устаревшими."
                 } else {
-                    "Каталог ещё не сохранён на устройстве."
+                    "Каталог с сервера ещё не получен."
                 },
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium
             )
             if (state.catalogProblem != null) {
                 Text(
-                    text = state.catalogProblem.catalogMessage(),
+                    text = "Свежих данных нет. ${state.catalogProblem.catalogMessage()}",
                     color = DangerRed,
                     style = MaterialTheme.typography.bodyMedium
                 )

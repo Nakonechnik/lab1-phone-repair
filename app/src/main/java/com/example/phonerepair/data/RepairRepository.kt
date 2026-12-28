@@ -1,5 +1,7 @@
 package com.example.phonerepair.data
 
+import android.content.Context
+import android.os.FileObserver
 import androidx.room3.withWriteTransaction
 import com.example.phonerepair.data.db.CatalogDeviceEntity
 import com.example.phonerepair.data.db.HandoverEntity
@@ -7,14 +9,28 @@ import com.example.phonerepair.data.db.RepairDao
 import com.example.phonerepair.data.db.RepairDatabase
 import com.example.phonerepair.data.db.TicketEntity
 import com.example.phonerepair.model.CatalogDevice
+import com.example.phonerepair.model.RepairSummary
 import com.example.phonerepair.model.RepairTicket
 import com.example.phonerepair.model.TicketStatus
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import android.util.Log
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -27,7 +43,8 @@ enum class TicketSort {
 data class TicketQuery(
     val status: TicketStatus? = null,
     val warrantyOnly: Boolean = false,
-    val sort: TicketSort = TicketSort.NUMBER
+    val sort: TicketSort = TicketSort.NUMBER,
+    val search: String = ""
 )
 
 data class HandoverAct(
@@ -49,13 +66,21 @@ enum class RefreshResult {
     SAVE_FAILED
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class RepairRepository @Inject constructor(
+    @ApplicationContext context: Context,
     private val api: DeviceApi,
     private val db: RepairDatabase,
     private val dao: RepairDao
 ) {
-    fun observeTickets(query: TicketQuery): Flow<List<RepairTicket>> =
+    private val externalWrites = databaseWrites(context).shareIn(
+        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        SharingStarted.WhileSubscribed(5_000),
+        replay = 1
+    )
+
+    fun observeTickets(query: TicketQuery): Flow<List<RepairTicket>> = externalWrites.flatMapLatest {
         dao.observeTickets(
             status = query.status?.name,
             warrantyOnly = if (query.warrantyOnly) 1 else 0,
@@ -63,25 +88,34 @@ class RepairRepository @Inject constructor(
                 TicketSort.NUMBER -> "number"
                 TicketSort.SEVERITY -> "severity"
                 TicketSort.ESTIMATE -> "estimate"
-            }
+            },
+            search = sqlSearchPattern(query.search)
         ).map { tickets -> tickets.map { it.toDomain() } }
+    }
 
-    fun observeTicket(id: String): Flow<RepairTicket?> =
+    fun observeSummary(): Flow<RepairSummary> = externalWrites.flatMapLatest { dao.observeSummary() }
+
+    fun observeTicket(id: String): Flow<RepairTicket?> = externalWrites.flatMapLatest {
         dao.observeTicket(id).map { it?.toDomain() }
+    }
 
-    fun observeHandover(ticketId: String): Flow<HandoverAct?> =
+    fun observeHandover(ticketId: String): Flow<HandoverAct?> = externalWrites.flatMapLatest {
         dao.observeHandover(ticketId).map { handover ->
             handover?.let { HandoverAct(it.ticketId, it.issuedAt) }
         }
+    }
 
-    fun observeCatalog(): Flow<List<CatalogDevice>> =
+    fun observeCatalog(): Flow<List<CatalogDevice>> = externalWrites.flatMapLatest {
         dao.observeCatalog().map { devices ->
             devices.map { CatalogDevice(id = it.id, name = it.name, specs = it.specs) }
         }
+    }
 
-    fun observeCatalogFetchedAt(): Flow<Long?> = dao.observeCatalogFetchedAt()
+    fun observeCatalogFetchedAt(): Flow<Long?> = externalWrites.flatMapLatest {
+        dao.observeCatalogFetchedAt()
+    }
 
-    fun observeCachedDevice(ticketId: String): Flow<CachedDevice?> =
+    fun observeCachedDevice(ticketId: String): Flow<CachedDevice?> = externalWrites.flatMapLatest {
         dao.observeDeviceForTicket(ticketId).map { device ->
             device?.let {
                 CachedDevice(
@@ -92,6 +126,7 @@ class RepairRepository @Inject constructor(
                 )
             }
         }
+    }
 
     suspend fun addTicket(deviceName: String, catalogId: String?) {
         val name = deviceName.trim()
@@ -228,12 +263,15 @@ class RepairRepository @Inject constructor(
         }
     }
 
-    suspend fun refreshCatalog(): RefreshResult {
+    suspend fun refreshCatalog(reason: String): RefreshResult {
+        Log.i(SERVER_LOG, "catalog request begin reason=$reason")
         val remote = try {
             retryIO { api.devices() }
         } catch (e: CancellationException) {
+            Log.i(SERVER_LOG, "catalog request cancelled reason=$reason")
             throw e
         } catch (_: Exception) {
+            Log.i(SERVER_LOG, "catalog request end reason=$reason result=server")
             return RefreshResult.SERVER_UNAVAILABLE
         }
         return try {
@@ -259,21 +297,27 @@ class RepairRepository @Inject constructor(
                     dao.deleteCatalogDevicesExcept(ids)
                 }
             }
+            Log.i(SERVER_LOG, "catalog request end reason=$reason result=updated")
             RefreshResult.UPDATED
         } catch (e: CancellationException) {
+            Log.i(SERVER_LOG, "catalog request cancelled reason=$reason")
             throw e
         } catch (_: Exception) {
+            Log.i(SERVER_LOG, "catalog request end reason=$reason result=save")
             RefreshResult.SAVE_FAILED
         }
     }
 
     suspend fun refreshDevice(ticketId: String): RefreshResult {
         val catalogId = dao.ticket(ticketId)?.catalogId ?: return RefreshResult.NO_LINK
+        Log.i(SERVER_LOG, "device request begin ticket=$ticketId")
         val dto = try {
             retryIO { api.device(catalogId) }
         } catch (e: CancellationException) {
+            Log.i(SERVER_LOG, "device request cancelled ticket=$ticketId")
             throw e
         } catch (_: Exception) {
+            Log.i(SERVER_LOG, "device request end ticket=$ticketId result=server")
             return RefreshResult.SERVER_UNAVAILABLE
         }
         return try {
@@ -287,10 +331,13 @@ class RepairRepository @Inject constructor(
                     listedAt = listedAt
                 )
             )
+            Log.i(SERVER_LOG, "device request end ticket=$ticketId result=updated")
             RefreshResult.UPDATED
         } catch (e: CancellationException) {
+            Log.i(SERVER_LOG, "device request cancelled ticket=$ticketId")
             throw e
         } catch (_: Exception) {
+            Log.i(SERVER_LOG, "device request end ticket=$ticketId result=save")
             RefreshResult.SAVE_FAILED
         }
     }
@@ -334,6 +381,36 @@ private fun RepairTicket.toEntity() = TicketEntity(
     estimateRub = estimateRub,
     clientPhone = clientPhone
 )
+
+internal const val SERVER_LOG = "RepairServer"
+
+@Suppress("DEPRECATION")
+private fun databaseWrites(context: Context): Flow<Unit> = callbackFlow {
+    val dir = context.getDatabasePath("repair.db").parentFile
+    if (dir == null) {
+        awaitClose { }
+        return@callbackFlow
+    }
+    val observer = object : FileObserver(dir.absolutePath, FileObserver.CLOSE_WRITE or FileObserver.DELETE) {
+        override fun onEvent(event: Int, path: String?) {
+            if (path != null && path.startsWith("repair.db")) {
+                trySend(Unit)
+            }
+        }
+    }
+    observer.startWatching()
+    awaitClose { observer.stopWatching() }
+}.debounce(250).onStart { emit(Unit) }
+
+internal fun sqlSearchPattern(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val escaped = trimmed
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    return "%$escaped%"
+}
 
 private fun CatalogDeviceDto.toSpecs(): String = when (val payload = data) {
     is JsonObject -> payload.entries.joinToString(separator = "\n") { (key, value) ->
