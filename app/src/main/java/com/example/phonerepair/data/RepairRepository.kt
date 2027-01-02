@@ -391,9 +391,12 @@ private fun databaseWrites(context: Context): Flow<Unit> = callbackFlow {
         awaitClose { }
         return@callbackFlow
     }
-    val observer = object : FileObserver(dir.absolutePath, FileObserver.CLOSE_WRITE or FileObserver.DELETE) {
+    val observer = object : FileObserver(
+        dir.absolutePath,
+        FileObserver.CLOSE_WRITE or FileObserver.MODIFY or FileObserver.DELETE
+    ) {
         override fun onEvent(event: Int, path: String?) {
-            if (path != null && path.startsWith("repair.db")) {
+            if (path == "repair.db" || path == "repair.db-wal") {
                 trySend(Unit)
             }
         }
